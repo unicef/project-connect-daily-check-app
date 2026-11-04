@@ -69,10 +69,10 @@
 <ng-container *ngIf="isNativeApp() && showLocationPermissionMessage" class = "location-permission-container">
   <ion-card class="location-permission-card">
     <ion-card-content>
-      <p>{{ locationPermissionMessage }}</p>
+      <p>{{ locationPermissionMessageKey | translate }}</p>
 
       <ion-button expand="block" (click)="openAppSettings()">
-        Open Settings
+        {{ 'locationPermission.openSettings' | translate }}
       </ion-button>
     </ion-card-content>
   </ion-card>

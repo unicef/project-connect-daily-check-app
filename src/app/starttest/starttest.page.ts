@@ -38,7 +38,18 @@ import {
   AndroidSettings,
   IOSSettings,
 } from 'capacitor-native-settings';
-import { LocationService } from '../services/location.service';
+import {
+  LocationPermissionStatus,
+  LocationService,
+} from '../services/location.service';
+
+/** i18n keys for the Android location permission banner. */
+export type LocationBannerMessageKey =
+  | 'locationPermission.denied'
+  | 'locationPermission.servicesOff'
+  | 'locationPermission.approximate'
+  | 'locationPermission.backgroundMissing';
+
 @Component({
   selector: 'app-starttest',
   templateUrl: 'starttest.page.html',
@@ -107,7 +118,8 @@ export class StarttestPage implements OnInit, OnDestroy {
   schools: any;
   schoolId: any;
   showLocationPermissionMessage: boolean = false;
-  locationPermissionMessage: string = '';
+  /** i18n key of the banner text (see locationPermission.* in the locale files). */
+  locationPermissionMessageKey: LocationBannerMessageKey | '' = '';
   locationPermissionDenied: boolean = false;
   locationServicesDisabled: boolean = false;
   showBatteryOptimizationMessage: boolean = false;
@@ -124,6 +136,14 @@ export class StarttestPage implements OnInit, OnDestroy {
   private uploadStartedSub!: Subscription;
   private backButtonListener?: PluginListenerHandle;
   private appStateChangeListener?: PluginListenerHandle;
+  private isDestroyed = false;
+  /** Lets a newer permission check win over an older one that is still awaiting the native layer. */
+  private locationCheckSeq = 0;
+  /** Seam for specs: the Capacitor plugin Proxy cannot be spied on. */
+  private readonly geolocation: Pick<
+    typeof Geolocation,
+    'checkPermissions' | 'requestPermissions'
+  > = Geolocation;
   downloadTimer: any;
   uploadTimer: any;
   uploadProgressStarted = false; // To ensure we start upload animation only once
@@ -477,6 +497,14 @@ export class StarttestPage implements OnInit, OnDestroy {
     this.handleBackButton();
   }
 
+  private showLocationBanner(key: LocationBannerMessageKey) {
+    this.locationPermissionDenied = key === 'locationPermission.denied';
+    this.locationServicesDisabled = key === 'locationPermission.servicesOff';
+    this.showLocationPermissionMessage = true;
+    this.locationPermissionMessageKey = key;
+    this.ref.markForCheck();
+  }
+
   private setPermissionDeniedMessage() {
     console.log(
       'GIGA METER getLocationPermissionAskedStatus',
@@ -488,23 +516,13 @@ export class StarttestPage implements OnInit, OnDestroy {
     );
 
     if (this.locationService.getLocationPermissionAskedStatus()) {
-      this.locationPermissionDenied = true;
-      this.locationServicesDisabled = false;
-      this.showLocationPermissionMessage = true;
-      this.locationPermissionMessage =
-        'Location permission is denied. Please enable it from Settings.';
-      this.ref.markForCheck();
+      this.showLocationBanner('locationPermission.denied');
     }
   }
 
   private setLocationServiceDisabledMessage() {
     if (this.locationService.getLocationPermissionAskedStatus()) {
-      this.locationPermissionDenied = false;
-      this.locationServicesDisabled = true;
-      this.showLocationPermissionMessage = true;
-      this.locationPermissionMessage =
-        'Location services are turned off. Please enable them from Settings.';
-      this.ref.markForCheck();
+      this.showLocationBanner('locationPermission.servicesOff');
     }
   }
 
@@ -513,8 +531,45 @@ export class StarttestPage implements OnInit, OnDestroy {
     this.locationPermissionDenied = false;
     this.locationServicesDisabled = false;
     this.showLocationPermissionMessage = false;
-    this.locationPermissionMessage = '';
+    this.locationPermissionMessageKey = '';
     this.ref.markForCheck();
+  }
+
+  /**
+   * Banner text for a native status, or null when precise foreground and
+   * background location are both granted. Approximate-only and foreground-only
+   * grants count as missing: the background worker needs FINE plus background.
+   */
+  private getLocationBannerKey(
+    status: LocationPermissionStatus,
+  ): LocationBannerMessageKey | null {
+    if (status.foreground === 'denied') {
+      return 'locationPermission.denied';
+    }
+    if (status.foreground === 'approximate') {
+      return 'locationPermission.approximate';
+    }
+    return status.background ? null : 'locationPermission.backgroundMissing';
+  }
+
+  /**
+   * Android only. Applies the detailed native status (precision and background)
+   * to the banner. Only called once the permission is known to have been asked.
+   * The result is dropped when a newer check has started in the meantime.
+   */
+  private async applyDetailedLocationStatus(seq: number): Promise<void> {
+    const status =
+      await this.locationService.getAndroidLocationPermissionStatus();
+    if (this.isDestroyed || seq !== this.locationCheckSeq) {
+      return;
+    }
+
+    const key = this.getLocationBannerKey(status);
+    if (key) {
+      this.showLocationBanner(key);
+    } else {
+      this.clearLocationPermissionState();
+    }
   }
 
   async checkLocationPermissionOnInit() {
@@ -523,35 +578,56 @@ export class StarttestPage implements OnInit, OnDestroy {
       return;
     }
 
+    const seq = ++this.locationCheckSeq;
+
     try {
-      const status = await Geolocation.checkPermissions();
+      const status = await this.geolocation.checkPermissions();
+      if (seq !== this.locationCheckSeq) {
+        return;
+      }
+
       if (this.locationService.getLocationPermissionAskedStatus()) {
         if (
           status.location === 'denied' ||
           status.location === 'prompt-with-rationale' ||
           status.location === 'prompt'
         ) {
-          this.setPermissionDeniedMessage();
+          // Capacitor reports `location` for the fine permission, so an
+          // approximate-only grant can look denied here; the native status tells
+          // them apart.
+          const detailed =
+            await this.locationService.getAndroidLocationPermissionStatus();
+          if (seq !== this.locationCheckSeq) {
+            return;
+          }
+          if (detailed.foreground === 'approximate') {
+            this.showLocationBanner('locationPermission.approximate');
+          } else {
+            this.setPermissionDeniedMessage();
+          }
           return;
         } else if (status.location === 'granted') {
-          this.clearLocationPermissionState();
           this.locationService.setLocationPermissionAskedStatus(true);
+          await this.applyDetailedLocationStatus(seq);
           return;
         }
       } else {
         if (status.location === 'granted') {
-          this.clearLocationPermissionState();
           this.locationService.setLocationPermissionAskedStatus(true);
+          await this.applyDetailedLocationStatus(seq);
           return;
         } else if (
           status.location === 'prompt' ||
           status.location === 'prompt-with-rationale'
         ) {
-          const requestStatus = await Geolocation.requestPermissions();
+          const requestStatus = await this.geolocation.requestPermissions();
           this.locationService.setLocationPermissionAskedStatus(true);
+          if (seq !== this.locationCheckSeq) {
+            return;
+          }
 
           if (requestStatus.location === 'granted') {
-            this.clearLocationPermissionState();
+            await this.applyDetailedLocationStatus(seq);
           } else {
             this.setPermissionDeniedMessage();
           }
@@ -564,7 +640,9 @@ export class StarttestPage implements OnInit, OnDestroy {
       }
     } catch (error: any) {
       console.error('Location permission check failed', error);
-      this.setLocationServiceDisabledMessage();
+      if (seq === this.locationCheckSeq) {
+        this.setLocationServiceDisabledMessage();
+      }
     }
   }
 
@@ -633,15 +711,19 @@ export class StarttestPage implements OnInit, OnDestroy {
   }
 
   async handleAppStateChange() {
-    this.appStateChangeListener = await App.addListener(
-      'appStateChange',
-      ({ isActive }) => {
-        if (isActive) {
-          this.checkLocationPermissionOnInit();
-          this.checkBatteryOptimizationNotice();
-        }
-      },
-    );
+    const listener = await App.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) {
+        this.checkLocationPermissionOnInit();
+        this.checkBatteryOptimizationNotice();
+      }
+    });
+
+    // The page can be destroyed while addListener is still pending.
+    if (this.isDestroyed) {
+      listener.remove();
+      return;
+    }
+    this.appStateChangeListener = listener;
   }
 
   ngOnInit() {
@@ -1533,6 +1615,7 @@ export class StarttestPage implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.isDestroyed = true;
     this.downloadSub.unsubscribe();
     this.uploadSub.unsubscribe();
     this.downloadStartedSub.unsubscribe();

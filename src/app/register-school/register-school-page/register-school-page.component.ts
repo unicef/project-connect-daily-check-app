@@ -1,4 +1,4 @@
-import { Component, OnInit, ViewChild } from '@angular/core';
+import { Component, Inject, OnInit, ViewChild } from '@angular/core';
 import { LoadingService } from '../../services/loading.service';
 import { Router } from '@angular/router';
 import { SettingsService } from 'src/app/services/settings.service';
@@ -9,7 +9,10 @@ import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { Geolocation } from '@capacitor/geolocation';
 import { LocationService } from 'src/app/services/location.service';
-import { GigaAppPlugin } from 'src/app/android/giga-app-android-plugin';
+import {
+  GIGA_APP_PLUGIN,
+  GigaAppPluginType,
+} from 'src/app/android/giga-app-android-plugin';
 
 @Component({
   selector: 'app-register-school-page',
@@ -50,6 +53,18 @@ export class RegisterSchoolPageComponent implements OnInit {
 
   private _isPrivacyChecked = false;
 
+  /** Seam for specs: the Capacitor plugin Proxy cannot be spied on. */
+  private readonly geolocation: Pick<
+    typeof Geolocation,
+    'checkPermissions' | 'requestPermissions'
+  > = Geolocation;
+
+  /** Set while the Android location permission flow runs; stops duplicate runs when the checkbox is toggled. */
+  private locationFlowInFlight: Promise<void> | null = null;
+
+  /** The background step opens a system dialog or the settings page, so it runs once per screen visit. */
+  private backgroundLocationRequested = false;
+
   get isPrivacyChecked(): boolean {
     return this._isPrivacyChecked;
   }
@@ -68,6 +83,7 @@ export class RegisterSchoolPageComponent implements OnInit {
     private settingsService: SettingsService,
     private translate: TranslateService,
     private locationService: LocationService,
+    @Inject(GIGA_APP_PLUGIN) private gigaAppPlugin: GigaAppPluginType,
   ) {
     const appLang = this.settingsService.get('applicationLanguage');
     this.translate.use(appLang.code);
@@ -76,27 +92,78 @@ export class RegisterSchoolPageComponent implements OnInit {
 
   ngOnInit() {}
 
-  private async handlePrivacyChecked() {
-    if (!(Capacitor.getPlatform() === 'android')) return;
+  /** Android only; never rejects. Toggling the checkbox while a run is in flight reuses that run. */
+  private handlePrivacyChecked(): Promise<void> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return Promise.resolve();
+    }
+
+    if (!this.locationFlowInFlight) {
+      this.locationFlowInFlight = this.runLocationPermissionFlow().finally(
+        () => {
+          this.locationFlowInFlight = null;
+        },
+      );
+    }
+
+    return this.locationFlowInFlight;
+  }
+
+  /**
+   * Foreground request, then the background step, then the onboarding battery
+   * prompt. Every failure or denial is swallowed so registration can continue.
+   */
+  private async runLocationPermissionFlow(): Promise<void> {
+    // Set before the foreground dialog opens so native onResume does not show
+    // the battery prompt between the two permission steps.
+    await this.locationService.setLocationFlowActive(true);
 
     try {
-      const permissionStatus = await Geolocation.checkPermissions();
-      this.locationService.setLocationPermissionAskedStatus(true);
+      try {
+        const permissionStatus = await this.geolocation.checkPermissions();
+        this.locationService.setLocationPermissionAskedStatus(true);
 
-      if (
-        permissionStatus.location === 'prompt' ||
-        permissionStatus.location === 'prompt-with-rationale'
-      ) {
-        await Geolocation.requestPermissions();
+        if (
+          permissionStatus.location === 'prompt' ||
+          permissionStatus.location === 'prompt-with-rationale'
+        ) {
+          await this.geolocation.requestPermissions();
+        }
+      } catch (error) {
+        console.error('Location permission check/request failed', error);
       }
-    } catch (error) {
-      console.error('Location permission check/request failed', error);
+
+      await this.requestBackgroundLocationIfNeeded();
+    } finally {
+      await this.locationService.setLocationFlowActive(false);
     }
 
     try {
-      await GigaAppPlugin.requestOnboardingBatteryPrompt();
+      await this.gigaAppPlugin.requestOnboardingBatteryPrompt();
     } catch (error) {
       console.error('Onboarding battery prompt failed', error);
+    }
+  }
+
+  private async requestBackgroundLocationIfNeeded(): Promise<void> {
+    if (this.backgroundLocationRequested) {
+      return;
+    }
+
+    try {
+      const status =
+        await this.locationService.getAndroidLocationPermissionStatus();
+
+      if (status.foreground === 'denied' || status.background) {
+        return;
+      }
+
+      this.backgroundLocationRequested = true;
+      // Restart the native expiry before the longer background step.
+      await this.locationService.setLocationFlowActive(true);
+      await this.locationService.requestBackgroundLocationAndroid();
+    } catch (error) {
+      console.error('Background location request failed', error);
     }
   }
 

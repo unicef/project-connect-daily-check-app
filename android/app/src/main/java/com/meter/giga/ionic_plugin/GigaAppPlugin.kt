@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -21,6 +22,8 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
 import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.UpdateAvailability
@@ -72,6 +75,9 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+/** Capacitor permission alias for ACCESS_BACKGROUND_LOCATION. */
+private const val BACKGROUND_LOCATION_ALIAS = "backgroundLocation"
+
 /**
  * Capacitor plugin implementation used as a bridge between
  * the Ionic UI layer and Android native components.
@@ -86,11 +92,83 @@ import org.json.JSONObject
  *   <li>Sending real-time speed test updates to the UI.</li>
  * </ul>
  */
-@CapacitorPlugin(name = "GigaAppPlugin")
+@CapacitorPlugin(
+  name = "GigaAppPlugin",
+  permissions = [
+    // Declared on its own alias so it is never requested together with fine/coarse
+    // location (a combined request is ignored by the system on Android 11+).
+    Permission(
+      strings = [Manifest.permission.ACCESS_BACKGROUND_LOCATION],
+      alias = BACKGROUND_LOCATION_ALIAS
+    )
+  ]
+)
 open class GigaAppPlugin : Plugin() {
 
   // Create singleton instance of Giga App Plugin
   companion object {
+    /**
+     * A lost callback must never block the automatic battery prompt for good, so the
+     * pending state expires. Generous, because the user may linger on the settings page.
+     */
+    private const val BACKGROUND_REQUEST_MAX_PENDING_MS = 5 * 60_000L
+
+    /** [SystemClock.elapsedRealtime] when the request started; 0 when none is in flight. */
+    @Volatile
+    private var backgroundRequestStartedAt = 0L
+
+    /**
+     * True while a background location request is in flight, from the moment it starts until
+     * its callback runs (including the Android 11+ settings page). MainActivity uses it to
+     * hold back the battery prompt it would otherwise show from onResume. The state clears
+     * on the callback, on every failure path, when the plugin is destroyed, and after
+     * [BACKGROUND_REQUEST_MAX_PENDING_MS].
+     */
+    @JvmStatic
+    fun isBackgroundLocationRequestPending(): Boolean {
+      val startedAt = backgroundRequestStartedAt
+      if (startedAt == 0L) return false
+      if (SystemClock.elapsedRealtime() - startedAt > BACKGROUND_REQUEST_MAX_PENDING_MS) {
+        backgroundRequestStartedAt = 0L
+        return false
+      }
+      return true
+    }
+
+    private fun setBackgroundLocationRequestPending(pending: Boolean) {
+      backgroundRequestStartedAt = if (pending) SystemClock.elapsedRealtime() else 0L
+    }
+
+    /** Shorter than the request expiry: a lost clear must not hold the battery prompt for long. */
+    private const val LOCATION_FLOW_MAX_ACTIVE_MS = 2 * 60_000L
+
+    /** [SystemClock.elapsedRealtime] when the web layer started the location flow; 0 when not. */
+    @Volatile
+    private var locationFlowStartedAt = 0L
+
+    /**
+     * True while the web layer says the location permission flow is running (set through
+     * [setLocationFlowActive]). It covers the gap between the foreground dialog closing and
+     * the background request starting. MainActivity holds back the battery prompt it would
+     * show from onResume while this or [isBackgroundLocationRequestPending] is true. It
+     * clears when the web layer clears it, when the plugin is destroyed, and after
+     * [LOCATION_FLOW_MAX_ACTIVE_MS].
+     */
+    @JvmStatic
+    fun isLocationFlowActive(): Boolean {
+      val startedAt = locationFlowStartedAt
+      if (startedAt == 0L) return false
+      if (SystemClock.elapsedRealtime() - startedAt > LOCATION_FLOW_MAX_ACTIVE_MS) {
+        locationFlowStartedAt = 0L
+        return false
+      }
+      return true
+    }
+
+    private fun setLocationFlowActiveState(active: Boolean) {
+      locationFlowStartedAt = if (active) SystemClock.elapsedRealtime() else 0L
+    }
+
     /**
      * Singleton instance of the plugin used for
      * sending events to the Capacitor UI layer.
@@ -337,6 +415,110 @@ open class GigaAppPlugin : Plugin() {
     }
     host.runOnUiThread { host.showOnboardingBatteryPrompt() }
     call.resolve()
+  }
+
+  private fun isPermissionGranted(permission: String): Boolean =
+    ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+  private fun hasForegroundLocation(): Boolean =
+    isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION) ||
+      isPermissionGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
+
+  /**
+   * Current location permission state: `foreground` is "precise", "approximate" or "denied";
+   * `background` is true when tests may read location while the app is closed.
+   */
+  private fun locationPermissionStatus(): JSObject {
+    val foreground = when {
+      isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION) -> "precise"
+      isPermissionGranted(Manifest.permission.ACCESS_COARSE_LOCATION) -> "approximate"
+      else -> "denied"
+    }
+    // Below API 29 there is no separate background permission.
+    val background = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      isPermissionGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    } else {
+      foreground != "denied"
+    }
+    return JSObject().apply {
+      put("foreground", foreground)
+      put("background", background)
+    }
+  }
+
+  /**
+   * Marks the web layer's location permission flow as running (`active: true`) or finished
+   * (`active: false`; missing means false), so MainActivity does not show the onboarding
+   * battery prompt from onResume in between. Always resolves `{}`. It expires on its own
+   * after 2 minutes, so call it again with `true` to extend it. It does not gate
+   * [requestOnboardingBatteryPrompt].
+   */
+  @PluginMethod
+  fun setLocationFlowActive(call: PluginCall) {
+    setLocationFlowActiveState(call.getBoolean("active", false) == true)
+    call.resolve()
+  }
+
+  /**
+   * Resolves `{ foreground: "precise" | "approximate" | "denied", background: boolean }`
+   * without prompting.
+   */
+  @PluginMethod
+  fun getLocationPermissionStatus(call: PluginCall) {
+    call.resolve(locationPermissionStatus())
+  }
+
+  /**
+   * Requests only ACCESS_BACKGROUND_LOCATION (API 29+), never together with foreground
+   * location. Resolves with the same shape as [getLocationPermissionStatus], read after the
+   * system flow ends. Without foreground location, below API 29, or when already granted,
+   * it resolves with the current status and shows nothing. On API 30+ the system opens the
+   * app's location settings ("Allow all the time") and the call resolves when the user returns.
+   */
+  @PluginMethod
+  fun requestBackgroundLocation(call: PluginCall) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+      !hasForegroundLocation() ||
+      isPermissionGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    ) {
+      call.resolve(locationPermissionStatus())
+      return
+    }
+    if (activity == null) {
+      call.reject("Location permission request is unavailable")
+      return
+    }
+    // Set before the request so MainActivity.onResume never sees a gap; cleared in the
+    // callback and in the catch below.
+    setBackgroundLocationRequestPending(true)
+    try {
+      requestPermissionForAlias(
+        BACKGROUND_LOCATION_ALIAS,
+        call,
+        "backgroundLocationPermissionCallback"
+      )
+    } catch (e: Exception) {
+      setBackgroundLocationRequestPending(false)
+      AppLogger.d("GIGA Location", "Background location request failed: ${e.javaClass.simpleName}")
+      call.reject("Could not request background location")
+    }
+  }
+
+  override fun handleOnDestroy() {
+    // The saved call dies with the activity, so its callback will not run.
+    setBackgroundLocationRequestPending(false)
+    setLocationFlowActiveState(false)
+    super.handleOnDestroy()
+  }
+
+  /**
+   * Capacitor calls this once the background request ends. The status is read again instead
+   * of trusting the result, because Android 11+ reports it after the settings page closes.
+   */
+  @PermissionCallback
+  fun backgroundLocationPermissionCallback(call: PluginCall) {
+    setBackgroundLocationRequestPending(false)
+    call.resolve(locationPermissionStatus())
   }
 
   /**

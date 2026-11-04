@@ -1,8 +1,13 @@
-import { Injectable } from '@angular/core';
+import { Inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { environment } from 'src/environments/environment';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
+import {
+  GIGA_APP_PLUGIN,
+  GigaAppPluginType,
+  NativeForegroundLocation,
+} from '../android/giga-app-android-plugin';
 import {
   catchError,
   defer,
@@ -15,6 +20,16 @@ import {
   tap,
 } from 'rxjs';
 
+/** Android location permission state: foreground precision plus background access. */
+export interface LocationPermissionStatus {
+  foreground: NativeForegroundLocation;
+  background: boolean;
+}
+
+/** Returned whenever the status cannot be read (not Android, plugin missing, call failed). */
+const DENIED_LOCATION_PERMISSION_STATUS: Readonly<LocationPermissionStatus> =
+  Object.freeze({ foreground: 'denied', background: false });
+
 @Injectable({
   providedIn: 'root',
 })
@@ -25,7 +40,95 @@ export class LocationService {
   private readonly STORAGE_KEY_IS_LOCATION_PERMISSION_ASKED =
     'isLocationPermissionAsked';
 
-  constructor(private http: HttpClient) {}
+  /** The background request must never run twice at the same time. */
+  private backgroundRequestInFlight: Promise<LocationPermissionStatus> | null =
+    null;
+
+  constructor(
+    private http: HttpClient,
+    @Inject(GIGA_APP_PLUGIN) private gigaAppPlugin: GigaAppPluginType,
+  ) {}
+
+  /**
+   * Android only. Reads the foreground precision and background grant from the
+   * native layer without prompting. Returns denied/false on any other platform,
+   * when the plugin is missing, or when the call fails. Never throws.
+   */
+  async getAndroidLocationPermissionStatus(): Promise<LocationPermissionStatus> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return { ...DENIED_LOCATION_PERMISSION_STATUS };
+    }
+
+    try {
+      return this.normalizeLocationPermissionStatus(
+        await this.gigaAppPlugin.getLocationPermissionStatus(),
+      );
+    } catch (err) {
+      console.warn('[Location] getLocationPermissionStatus failed:', err);
+      return { ...DENIED_LOCATION_PERMISSION_STATUS };
+    }
+  }
+
+  /**
+   * Android only. Requests ONLY the background location permission and resolves
+   * with the fresh status. A rejection from the native side is treated as "not
+   * granted": the current status is read instead. Never throws. Concurrent calls
+   * share one request. A no-op returning denied/false on other platforms.
+   */
+  requestBackgroundLocationAndroid(): Promise<LocationPermissionStatus> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return Promise.resolve({ ...DENIED_LOCATION_PERMISSION_STATUS });
+    }
+
+    if (!this.backgroundRequestInFlight) {
+      this.backgroundRequestInFlight = this.runBackgroundLocationRequest().finally(
+        () => {
+          this.backgroundRequestInFlight = null;
+        },
+      );
+    }
+
+    return this.backgroundRequestInFlight;
+  }
+
+  /**
+   * Android only. Tells the native side the location permission flow is running
+   * (or finished) so the onboarding battery prompt waits. Never throws.
+   */
+  async setLocationFlowActive(active: boolean): Promise<void> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return;
+    }
+
+    try {
+      await this.gigaAppPlugin.setLocationFlowActive({ active });
+    } catch (err) {
+      console.warn('[Location] setLocationFlowActive failed:', err);
+    }
+  }
+
+  private async runBackgroundLocationRequest(): Promise<LocationPermissionStatus> {
+    try {
+      return this.normalizeLocationPermissionStatus(
+        await this.gigaAppPlugin.requestBackgroundLocation(),
+      );
+    } catch (err) {
+      console.warn('[Location] requestBackgroundLocation failed:', err);
+      return this.getAndroidLocationPermissionStatus();
+    }
+  }
+
+  /** Never trust the native payload shape: anything unexpected counts as denied/false. */
+  private normalizeLocationPermissionStatus(
+    raw: Partial<LocationPermissionStatus> | null | undefined,
+  ): LocationPermissionStatus {
+    const foreground =
+      raw?.foreground === 'precise' || raw?.foreground === 'approximate'
+        ? raw.foreground
+        : 'denied';
+
+    return { foreground, background: raw?.background === true };
+  }
 
   async getWifiAccessPoints(): Promise<
     { macAddress: string; signalStrength: number }[]
