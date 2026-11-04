@@ -3,8 +3,13 @@
     "denied": "Location permission is denied. Please enable it from Settings.",
     "servicesOff": "Location services are turned off. Please enable them from Settings.",
     "approximate": "Giga Meter has only approximate location. Open Settings > Permissions > Location, turn on \"Use precise location\" and choose \"Allow all the time\" so speed tests can record your location when the app is closed.",
-    "backgroundMissing": "Open Settings > Permissions > Location and choose \"Allow all the time\" so speed tests can record your location when the app is closed.",
-    "openSettings": "Open Settings"
+    "backgroundMissing": "Open Settings > Permissions > Location and choose \"Allow all the time\" so speed tests can record your location when the app is closed, then go back to the app.",
+    "openSettings": "Open Settings",
+    "explainerTitle": "Allow location all the time",
+    "explainerMessage": "On the next screen, choose \"{{label}}\", then tap Back to return to Giga Meter.",
+    "explainerApproximate": "Keep \"Use precise location\" turned on.",
+    "explainerContinue": "Continue",
+    "reminder": "You can change this later in Settings. Giga Meter will remind you on the home page."
   },
   "andText": "M-Lab-ийн дагуу",
   "app": {

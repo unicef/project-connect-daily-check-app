@@ -469,6 +469,27 @@ open class GigaAppPlugin : Plugin() {
   }
 
   /**
+   * Resolves `{ label: string | null }` with the localized "Allow all the time" text the
+   * system shows on the app's location settings page (API 30+). `label` is null below API 30,
+   * when the system gives a blank text, or on any failure; the call never rejects and never
+   * prompts. The key is always present, with a JSON null when there is no label.
+   */
+  @PluginMethod
+  fun getBackgroundLocationOptionLabel(call: PluginCall) {
+    val label: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      try {
+        context.packageManager.backgroundPermissionOptionLabel.toString()
+          .takeIf { it.isNotBlank() }
+      } catch (e: Exception) {
+        null
+      }
+    } else {
+      null
+    }
+    call.resolve(JSObject().apply { put("label", label ?: JSONObject.NULL) })
+  }
+
+  /**
    * Requests only ACCESS_BACKGROUND_LOCATION (API 29+), never together with foreground
    * location. Resolves with the same shape as [getLocationPermissionStatus], read after the
    * system flow ends. Without foreground location, below API 29, or when already granted,

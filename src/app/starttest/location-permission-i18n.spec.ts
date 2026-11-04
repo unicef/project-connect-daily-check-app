@@ -6,6 +6,11 @@ describe('locationPermission i18n keys', () => {
     'approximate',
     'backgroundMissing',
     'openSettings',
+    'explainerTitle',
+    'explainerMessage',
+    'explainerApproximate',
+    'explainerContinue',
+    'reminder',
   ];
   const locales: Record<string, any> = {};
 
@@ -48,5 +53,33 @@ describe('locationPermission i18n keys', () => {
     expect(text).toContain('Settings > Permissions > Location');
     expect(text).toContain('"Allow all the time"');
     expect(text).toContain('when the app is closed');
+    expect(text).toContain('then go back to the app');
+    expect(text.trim().endsWith('then go back to the app.')).toBeTrue();
+  });
+
+  it('the English explainer keys carry the expected text', () => {
+    const section = locales['en'].locationPermission;
+
+    expect(section.explainerTitle).toBe('Allow location all the time');
+    expect(section.explainerMessage).toBe(
+      'On the next screen, choose "{{label}}", then tap Back to return to Giga Meter.',
+    );
+    expect(section.explainerApproximate).toBe(
+      'Keep "Use precise location" turned on.',
+    );
+    expect(section.explainerContinue).toBe('Continue');
+    expect(section.reminder).toBe(
+      'You can change this later in Settings. Giga Meter will remind you on the home page.',
+    );
+  });
+
+  // The interpolation placeholder must survive in every locale, or the native
+  // label would never appear in the explainer.
+  codes.forEach((code) => {
+    it(`${code} keeps the {{label}} placeholder in explainerMessage`, () => {
+      expect(locales[code].locationPermission.explainerMessage).toContain(
+        '{{label}}',
+      );
+    });
   });
 });

@@ -92,6 +92,30 @@ export class LocationService {
   }
 
   /**
+   * Android only. The device's localized "Allow all the time" text from the
+   * app's location settings page (API 30+). Returns null on any other platform,
+   * below API 30, when the text is blank, when the plugin is missing, or when
+   * the call fails. Never prompts and never throws.
+   */
+  async getBackgroundLocationOptionLabelAndroid(): Promise<string | null> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return null;
+    }
+
+    try {
+      const result = await this.gigaAppPlugin.getBackgroundLocationOptionLabel();
+      const label = result?.label;
+
+      return typeof label === 'string' && label.trim().length > 0
+        ? label.trim()
+        : null;
+    } catch (err) {
+      console.warn('[Location] getBackgroundLocationOptionLabel failed:', err);
+      return null;
+    }
+  }
+
+  /**
    * Android only. Tells the native side the location permission flow is running
    * (or finished) so the onboarding battery prompt waits. Never throws.
    */

@@ -36,6 +36,12 @@ export interface GigaAppPluginType {
    */
   requestBackgroundLocation(): Promise<NativeLocationPermissionStatus>;
   /**
+   * The device's localized "Allow all the time" text from the app's location settings
+   * page (API 30+). `label` is null below API 30, when the system text is blank, or on
+   * any failure. Never prompts and never rejects.
+   */
+  getBackgroundLocationOptionLabel(): Promise<{ label: string | null }>;
+  /**
    * Tells the native side that the location permission flow is running, so the
    * onboarding battery prompt is not shown in between. Never rejects.
    */

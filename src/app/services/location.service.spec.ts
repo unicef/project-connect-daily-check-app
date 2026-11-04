@@ -21,6 +21,7 @@ describe('LocationService Android location permission wrappers', () => {
       | 'getLocationPermissionStatus'
       | 'requestBackgroundLocation'
       | 'setLocationFlowActive'
+      | 'getBackgroundLocationOptionLabel'
     >
   >;
 
@@ -35,7 +36,11 @@ describe('LocationService Android location permission wrappers', () => {
       'getLocationPermissionStatus',
       'requestBackgroundLocation',
       'setLocationFlowActive',
+      'getBackgroundLocationOptionLabel',
     ]);
+    plugin.getBackgroundLocationOptionLabel.and.resolveTo({
+      label: 'Allow all the time',
+    });
     plugin.getLocationPermissionStatus.and.resolveTo({
       foreground: 'precise',
       background: true,
@@ -73,11 +78,65 @@ describe('LocationService Android location permission wrappers', () => {
         expect(plugin.requestBackgroundLocation).not.toHaveBeenCalled();
         expect(plugin.setLocationFlowActive).not.toHaveBeenCalled();
       });
+
+      it(`${platform}: the option label wrapper returns null and never calls the plugin`, async () => {
+        setPlatform(platform as 'web' | 'electron');
+
+        expect(await service.getBackgroundLocationOptionLabelAndroid()).toBeNull();
+        expect(plugin.getBackgroundLocationOptionLabel).not.toHaveBeenCalled();
+      });
     });
   });
 
   describe('Android', () => {
     beforeEach(() => setPlatform('android'));
+
+    describe('getBackgroundLocationOptionLabelAndroid', () => {
+      it('returns the native label', async () => {
+        plugin.getBackgroundLocationOptionLabel.and.resolveTo({
+          label: 'Siempre permitir',
+        });
+
+        expect(await service.getBackgroundLocationOptionLabelAndroid()).toBe(
+          'Siempre permitir',
+        );
+      });
+
+      it('returns null when the native label is null (API 29 and below)', async () => {
+        plugin.getBackgroundLocationOptionLabel.and.resolveTo({ label: null });
+
+        expect(await service.getBackgroundLocationOptionLabelAndroid()).toBeNull();
+      });
+
+      it('returns null for a blank or malformed payload', async () => {
+        for (const payload of [
+          { label: '   ' },
+          { label: '' },
+          { label: 42 },
+          {},
+          null,
+          undefined,
+        ]) {
+          plugin.getBackgroundLocationOptionLabel.and.resolveTo(payload as any);
+
+          expect(await service.getBackgroundLocationOptionLabelAndroid()).toBeNull();
+        }
+      });
+
+      it('returns null when the plugin call rejects', async () => {
+        spyOn(console, 'warn');
+        plugin.getBackgroundLocationOptionLabel.and.rejectWith(new Error('boom'));
+
+        expect(await service.getBackgroundLocationOptionLabelAndroid()).toBeNull();
+      });
+
+      it('returns null when the plugin method is missing (older native build)', async () => {
+        spyOn(console, 'warn');
+        plugin.getBackgroundLocationOptionLabel.and.throwError('not implemented');
+
+        expect(await service.getBackgroundLocationOptionLabelAndroid()).toBeNull();
+      });
+    });
 
     it('returns the native status', async () => {
       plugin.getLocationPermissionStatus.and.resolveTo({
