@@ -46,6 +46,18 @@ export interface GigaAppPluginType {
    * onboarding battery prompt is not shown in between. Never rejects.
    */
   setLocationFlowActive(options: { active: boolean }): Promise<void>;
+  /**
+   * Native AlertDialog explainer (plain text, not cancelable, one button).
+   * Always resolves `{}`, never rejects. Blank title or message → resolves
+   * without showing. Blank button → native uses "Continue". A second call
+   * while a dialog is up resolves immediately. Native keeps the location-flow
+   * flag fresh while the dialog is open.
+   */
+  showBackgroundLocationExplainer(options: {
+    title?: string;
+    message?: string;
+    button?: string;
+  }): Promise<{}>;
 }
 
 export const GigaAppPlugin = registerPlugin<GigaAppPluginType>('GigaAppPlugin');

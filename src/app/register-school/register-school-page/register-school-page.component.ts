@@ -4,12 +4,7 @@ import { Router } from '@angular/router';
 import { SettingsService } from 'src/app/services/settings.service';
 import { TranslateService } from '@ngx-translate/core';
 import { environment } from 'src/environments/environment';
-import {
-  AlertController,
-  IonAccordionGroup,
-  IonSlides,
-  ToastController,
-} from '@ionic/angular';
+import { IonAccordionGroup, IonSlides, ToastController } from '@ionic/angular';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { Geolocation } from '@capacitor/geolocation';
@@ -21,9 +16,6 @@ import {
 
 /** English fallback for the system's "Allow all the time" text; the native label normally replaces it. */
 const DEFAULT_BACKGROUND_OPTION_LABEL = 'Allow all the time';
-
-/** Well under the native 2-minute expiry of the location flow flag. */
-const FLOW_ACTIVE_REFRESH_MS = 30_000;
 
 /** How long the "change this later" reminder stays on screen. */
 const BACKGROUND_REMINDER_TOAST_MS = 5000;
@@ -79,7 +71,7 @@ export class RegisterSchoolPageComponent implements OnInit, OnDestroy {
   /** The background step opens a system dialog or the settings page, so it runs once per screen visit. */
   private backgroundLocationRequested = false;
 
-  /** Set on destroy so the permission flow never presents an alert or toast on a gone page. */
+  /** Set on destroy so the permission flow never presents an explainer or toast on a gone page. */
   private destroyed = false;
 
   get isPrivacyChecked(): boolean {
@@ -101,7 +93,6 @@ export class RegisterSchoolPageComponent implements OnInit, OnDestroy {
     private translate: TranslateService,
     private locationService: LocationService,
     @Inject(GIGA_APP_PLUGIN) private gigaAppPlugin: GigaAppPluginType,
-    private alertController: AlertController,
     private toastController: ToastController,
   ) {
     const appLang = this.settingsService.get('applicationLanguage');
@@ -209,9 +200,9 @@ export class RegisterSchoolPageComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Android only. One-button alert telling the user what to pick on the system
-   * location page. Resolves after it is dismissed. Never rejects: if it cannot
-   * be shown, the flow continues straight to the request.
+   * Android only. Native one-button dialog telling the user what to pick on the
+   * system location page. Resolves after it is dismissed. Never rejects: if it
+   * cannot be shown, the flow continues straight to the request.
    */
   private async showBackgroundExplainer(
     optionLabel: string | null,
@@ -221,42 +212,24 @@ export class RegisterSchoolPageComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // The native flow flag expires after about 2 minutes. Keep refreshing it
-    // while the alert is open so coming back to a long-open alert never lets
-    // the battery prompt appear on top of it.
-    const keepFlowActive = setInterval(() => {
-      void this.locationService.setLocationFlowActive(true);
-    }, FLOW_ACTIVE_REFRESH_MS);
-
     try {
-      const label = this.escapeHtml(optionLabel || DEFAULT_BACKGROUND_OPTION_LABEL);
+      const label = optionLabel || DEFAULT_BACKGROUND_OPTION_LABEL;
       let message: string = this.translate.instant(
         'locationPermission.explainerMessage',
         { label },
       );
 
       if (approximateOnly) {
-        message += `<br><br>${this.translate.instant('locationPermission.explainerApproximate')}`;
+        message += `\n\n${this.translate.instant('locationPermission.explainerApproximate')}`;
       }
 
-      const alert = await this.alertController.create({
-        header: this.translate.instant('locationPermission.explainerTitle'),
+      await this.locationService.showBackgroundLocationExplainerAndroid({
+        title: this.translate.instant('locationPermission.explainerTitle'),
         message,
-        backdropDismiss: false,
-        buttons: [
-          {
-            text: this.translate.instant('locationPermission.explainerContinue'),
-            role: 'confirm',
-          },
-        ],
+        button: this.translate.instant('locationPermission.explainerContinue'),
       });
-
-      await alert.present();
-      await alert.onDidDismiss();
     } catch (error) {
       console.error('Background location explainer failed', error);
-    } finally {
-      clearInterval(keepFlowActive);
     }
   }
 
@@ -280,14 +253,6 @@ export class RegisterSchoolPageComponent implements OnInit, OnDestroy {
     } catch (error) {
       console.error('Background location reminder failed', error);
     }
-  }
-
-  /** The label comes from the device; keep it from being read as markup by the alert. */
-  private escapeHtml(value: string): string {
-    return value
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
   }
 
   swipeNext() {

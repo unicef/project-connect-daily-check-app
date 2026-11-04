@@ -22,6 +22,7 @@ describe('LocationService Android location permission wrappers', () => {
       | 'requestBackgroundLocation'
       | 'setLocationFlowActive'
       | 'getBackgroundLocationOptionLabel'
+      | 'showBackgroundLocationExplainer'
     >
   >;
 
@@ -37,10 +38,12 @@ describe('LocationService Android location permission wrappers', () => {
       'requestBackgroundLocation',
       'setLocationFlowActive',
       'getBackgroundLocationOptionLabel',
+      'showBackgroundLocationExplainer',
     ]);
     plugin.getBackgroundLocationOptionLabel.and.resolveTo({
       label: 'Allow all the time',
     });
+    plugin.showBackgroundLocationExplainer.and.resolveTo({});
     plugin.getLocationPermissionStatus.and.resolveTo({
       foreground: 'precise',
       background: true,
@@ -77,6 +80,7 @@ describe('LocationService Android location permission wrappers', () => {
         expect(plugin.getLocationPermissionStatus).not.toHaveBeenCalled();
         expect(plugin.requestBackgroundLocation).not.toHaveBeenCalled();
         expect(plugin.setLocationFlowActive).not.toHaveBeenCalled();
+        expect(plugin.showBackgroundLocationExplainer).not.toHaveBeenCalled();
       });
 
       it(`${platform}: the option label wrapper returns null and never calls the plugin`, async () => {
@@ -84,6 +88,19 @@ describe('LocationService Android location permission wrappers', () => {
 
         expect(await service.getBackgroundLocationOptionLabelAndroid()).toBeNull();
         expect(plugin.getBackgroundLocationOptionLabel).not.toHaveBeenCalled();
+      });
+
+      it(`${platform}: the explainer wrapper never throws and never calls the plugin`, async () => {
+        setPlatform(platform as 'web' | 'electron');
+
+        await expectAsync(
+          service.showBackgroundLocationExplainerAndroid({
+            title: 'Allow location all the time',
+            message: 'Choose Allow all the time',
+            button: 'Continue',
+          }),
+        ).toBeResolved();
+        expect(plugin.showBackgroundLocationExplainer).not.toHaveBeenCalled();
       });
     });
   });
@@ -258,6 +275,40 @@ describe('LocationService Android location permission wrappers', () => {
       plugin.setLocationFlowActive.and.throwError('not implemented');
       await expectAsync(service.setLocationFlowActive(false)).toBeResolved();
     });
+
+    describe('showBackgroundLocationExplainerAndroid', () => {
+      const copy = {
+        title: 'Allow location all the time',
+        message: 'On the next screen, choose "Allow all the time".',
+        button: 'Continue',
+      };
+
+      it('forwards title, message and button', async () => {
+        await service.showBackgroundLocationExplainerAndroid(copy);
+
+        expect(plugin.showBackgroundLocationExplainer).toHaveBeenCalledOnceWith(
+          copy,
+        );
+      });
+
+      it('never rejects when the plugin call rejects', async () => {
+        spyOn(console, 'warn');
+        plugin.showBackgroundLocationExplainer.and.rejectWith(new Error('boom'));
+
+        await expectAsync(
+          service.showBackgroundLocationExplainerAndroid(copy),
+        ).toBeResolved();
+      });
+
+      it('never rejects when the plugin method is missing (older native build)', async () => {
+        spyOn(console, 'warn');
+        plugin.showBackgroundLocationExplainer.and.throwError('not implemented');
+
+        await expectAsync(
+          service.showBackgroundLocationExplainerAndroid(copy),
+        ).toBeResolved();
+      });
+    });
   });
 
   /**
@@ -283,6 +334,7 @@ describe('LocationService Android location permission wrappers', () => {
       expect(plugin.getLocationPermissionStatus).not.toHaveBeenCalled();
       expect(plugin.requestBackgroundLocation).not.toHaveBeenCalled();
       expect(plugin.setLocationFlowActive).not.toHaveBeenCalled();
+      expect(plugin.showBackgroundLocationExplainer).not.toHaveBeenCalled();
     }
 
     beforeEach(() => {

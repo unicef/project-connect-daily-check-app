@@ -131,6 +131,28 @@ export class LocationService {
     }
   }
 
+  /**
+   * Android only. Shows the native background-location explainer dialog.
+   * Resolves when the user dismisses it (or immediately if it cannot be shown).
+   * A no-op on any other platform, when the plugin method is missing, or when
+   * the call fails. Never throws.
+   */
+  async showBackgroundLocationExplainerAndroid(options: {
+    title: string;
+    message: string;
+    button: string;
+  }): Promise<void> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return;
+    }
+
+    try {
+      await this.gigaAppPlugin.showBackgroundLocationExplainer(options);
+    } catch (err) {
+      console.warn('[Location] showBackgroundLocationExplainer failed:', err);
+    }
+  }
+
   private async runBackgroundLocationRequest(): Promise<LocationPermissionStatus> {
     try {
       return this.normalizeLocationPermissionStatus(

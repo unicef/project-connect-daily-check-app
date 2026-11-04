@@ -3,11 +3,15 @@ package com.meter.giga.ionic_plugin
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.AlarmManager
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -74,6 +78,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Capacitor permission alias for ACCESS_BACKGROUND_LOCATION. */
 private const val BACKGROUND_LOCATION_ALIAS = "backgroundLocation"
@@ -141,6 +146,16 @@ open class GigaAppPlugin : Plugin() {
 
     /** Shorter than the request expiry: a lost clear must not hold the battery prompt for long. */
     private const val LOCATION_FLOW_MAX_ACTIVE_MS = 2 * 60_000L
+
+    /**
+     * How often to refresh [locationFlowStartedAt] while the background-location
+     * explainer is on screen. The flag itself expires after
+     * [LOCATION_FLOW_MAX_ACTIVE_MS]; a user can sit on the dialog longer than that.
+     */
+    private const val LOCATION_FLOW_REFRESH_MS = 30_000L
+
+    /** Fallback when the web layer sends a blank button label. */
+    private const val DEFAULT_EXPLAINER_BUTTON = "Continue"
 
     /** [SystemClock.elapsedRealtime] when the web layer started the location flow; 0 when not. */
     @Volatile
@@ -351,6 +366,26 @@ open class GigaAppPlugin : Plugin() {
     }
   }
 
+  @Volatile
+  private var backgroundLocationExplainerDialog: AlertDialog? = null
+  @Volatile
+  private var backgroundLocationExplainerCall: PluginCall? = null
+  private val backgroundLocationExplainerResolved = AtomicBoolean(true)
+  private val backgroundLocationExplainerOpen = AtomicBoolean(false)
+  private val explainerFlowHandler = Handler(Looper.getMainLooper())
+  private val explainerFlowRefreshRunnable = object : Runnable {
+    override fun run() {
+      if (!backgroundLocationExplainerOpen.get()) {
+        return
+      }
+      setLocationFlowActiveState(true)
+      if (!backgroundLocationExplainerOpen.get()) {
+        return
+      }
+      explainerFlowHandler.postDelayed(this, LOCATION_FLOW_REFRESH_MS)
+    }
+  }
+
   /**
    * Called when the Capacitor plugin is loaded.
    *
@@ -460,6 +495,192 @@ open class GigaAppPlugin : Plugin() {
   }
 
   /**
+   * Shows a one-button native explainer before the background-location settings
+   * page. Input `{ title, message, button }` is all optional strings (blank
+   * default). Resolves `{}` and shows nothing when title or message is blank
+   * after trim, when the activity is gone or finishing, when create/show throws,
+   * or when another explainer is already up. Button blank becomes "Continue".
+   * Never rejects. Keeps [isLocationFlowActive] true while the dialog is showing.
+   * The call is held on this plugin until resolve; do not mark it keep-alive
+   * (that would leave the JS promise pending after the first response).
+   */
+  @PluginMethod
+  fun showBackgroundLocationExplainer(call: PluginCall) {
+    try {
+      val title = call.getString("title").orEmpty().trim()
+      val message = call.getString("message").orEmpty().trim()
+      val button = call.getString("button").orEmpty().trim()
+        .ifEmpty { DEFAULT_EXPLAINER_BUTTON }
+
+      if (title.isEmpty() || message.isEmpty()) {
+        call.resolve(JSObject())
+        return
+      }
+
+      val host = activity
+      if (host == null || !isExplainerHostUsable(host)) {
+        call.resolve(JSObject())
+        return
+      }
+
+      if (!backgroundLocationExplainerOpen.compareAndSet(false, true)) {
+        call.resolve(JSObject())
+        return
+      }
+
+      backgroundLocationExplainerResolved.set(false)
+      backgroundLocationExplainerCall = call
+
+      host.runOnUiThread {
+        showBackgroundLocationExplainerOnUi(title, message, button)
+      }
+    } catch (e: Exception) {
+      AppLogger.d(
+        "GIGA Location",
+        "Background location explainer failed: ${e.javaClass.simpleName}"
+      )
+      if (backgroundLocationExplainerCall === call) {
+        abortBackgroundLocationExplainer()
+      } else {
+        resolveEmptyQuietly(call)
+      }
+    }
+  }
+
+  private fun isExplainerHostUsable(host: Activity): Boolean =
+    !host.isFinishing && !host.isDestroyed
+
+  private fun showBackgroundLocationExplainerOnUi(
+    title: String,
+    message: String,
+    button: String,
+  ) {
+    // Destroy or a failed post may have already resolved the saved call.
+    if (!backgroundLocationExplainerOpen.get() || backgroundLocationExplainerResolved.get()) {
+      return
+    }
+
+    val current = activity
+    if (current == null || !isExplainerHostUsable(current)) {
+      abortBackgroundLocationExplainer()
+      return
+    }
+
+    if (backgroundLocationExplainerDialog?.isShowing == true) {
+      // Flags and the field disagreed: a leftover dialog is up, but this
+      // session still holds a PluginCall. Abort so the call cannot stay pending.
+      abortBackgroundLocationExplainer()
+      return
+    }
+
+    var created: AlertDialog? = null
+    try {
+      val dialog = AlertDialog.Builder(current)
+        .setTitle(title)
+        .setMessage(message)
+        .setCancelable(false)
+        .setPositiveButton(button) { d, _ -> d.dismiss() }
+        .create()
+      created = dialog
+
+      dialog.setOnDismissListener {
+        // Only the current dialog owns the saved call. A stale dismiss must
+        // not resolve a newer call that replaced it.
+        if (backgroundLocationExplainerDialog === dialog) {
+          finishBackgroundLocationExplainer()
+        }
+      }
+
+      if (!backgroundLocationExplainerOpen.get() || backgroundLocationExplainerResolved.get()) {
+        try {
+          dialog.dismiss()
+        } catch (_: Exception) {
+        }
+        return
+      }
+
+      if (!isExplainerHostUsable(current)) {
+        abortBackgroundLocationExplainer(dialog)
+        return
+      }
+
+      dialog.show()
+      backgroundLocationExplainerDialog = dialog
+      setLocationFlowActiveState(true)
+      startExplainerFlowRefresh()
+    } catch (e: Exception) {
+      AppLogger.d(
+        "GIGA Location",
+        "Background location explainer show failed: ${e.javaClass.simpleName}"
+      )
+      abortBackgroundLocationExplainer(created)
+    }
+  }
+
+  private fun startExplainerFlowRefresh() {
+    explainerFlowHandler.removeCallbacks(explainerFlowRefreshRunnable)
+    explainerFlowHandler.postDelayed(explainerFlowRefreshRunnable, LOCATION_FLOW_REFRESH_MS)
+  }
+
+  private fun stopExplainerFlowRefresh() {
+    explainerFlowHandler.removeCallbacks(explainerFlowRefreshRunnable)
+  }
+
+  private fun finishBackgroundLocationExplainer() {
+    stopExplainerFlowRefresh()
+    setLocationFlowActiveState(true)
+    clearBackgroundLocationExplainer()
+    resolveBackgroundLocationExplainerOnce()
+  }
+
+  /**
+   * Drops the dialog (if any) and resolves the saved call without refreshing
+   * the location-flow flag. Used when the activity is dying or show failed.
+   */
+  private fun abortBackgroundLocationExplainer(dialogToDismiss: AlertDialog? = null) {
+    stopExplainerFlowRefresh()
+    val dialog = dialogToDismiss ?: backgroundLocationExplainerDialog
+    clearBackgroundLocationExplainer()
+    try {
+      dialog?.dismiss()
+    } catch (e: Exception) {
+      AppLogger.d(
+        "GIGA Location",
+        "Background location explainer dismiss failed: ${e.javaClass.simpleName}"
+      )
+    }
+    resolveBackgroundLocationExplainerOnce()
+  }
+
+  private fun clearBackgroundLocationExplainer() {
+    backgroundLocationExplainerOpen.set(false)
+    backgroundLocationExplainerDialog = null
+  }
+
+  private fun resolveBackgroundLocationExplainerOnce() {
+    if (!backgroundLocationExplainerResolved.compareAndSet(false, true)) {
+      return
+    }
+    val saved = backgroundLocationExplainerCall
+    backgroundLocationExplainerCall = null
+    resolveEmptyQuietly(saved)
+  }
+
+  private fun resolveEmptyQuietly(call: PluginCall?) {
+    if (call == null) {
+      return
+    }
+    try {
+      call.resolve(JSObject())
+    } catch (e: Exception) {
+      AppLogger.d(
+        "GIGA Location",
+        "Background location explainer resolve failed: ${e.javaClass.simpleName}"
+      )
+    }
+  }
+
+  /**
    * Resolves `{ foreground: "precise" | "approximate" | "denied", background: boolean }`
    * without prompting.
    */
@@ -528,6 +749,8 @@ open class GigaAppPlugin : Plugin() {
   override fun handleOnDestroy() {
     // The saved call dies with the activity, so its callback will not run.
     setBackgroundLocationRequestPending(false)
+    explainerFlowHandler.removeCallbacksAndMessages(null)
+    abortBackgroundLocationExplainer()
     setLocationFlowActiveState(false)
     super.handleOnDestroy()
   }

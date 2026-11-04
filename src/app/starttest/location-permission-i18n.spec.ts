@@ -82,4 +82,20 @@ describe('locationPermission i18n keys', () => {
       );
     });
   });
+
+  // Native AlertDialog.setMessage is plain text; leftover Ionic markup would
+  // show as literal characters on the explainer.
+  const explainerKeys = [
+    'explainerTitle',
+    'explainerMessage',
+    'explainerApproximate',
+    'explainerContinue',
+  ];
+  codes.forEach((code) => {
+    it(`${code} explainer copy is plain text (no HTML tags)`, () => {
+      explainerKeys.forEach((key) => {
+        expect(locales[code].locationPermission[key]).not.toMatch(/<[^>]+>/);
+      });
+    });
+  });
 });

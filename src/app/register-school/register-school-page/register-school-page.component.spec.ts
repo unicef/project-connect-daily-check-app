@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { AlertController, ToastController } from '@ionic/angular';
+import { ToastController } from '@ionic/angular';
 import { Router } from '@angular/router';
 import { Capacitor } from '@capacitor/core';
 import { TranslateService } from '@ngx-translate/core';
@@ -26,9 +26,7 @@ describe('RegisterSchoolPageComponent', () => {
     checkPermissions: () => Promise<{ location: string }>;
     requestPermissions: () => Promise<{ location: string }>;
   }>;
-  let alertController: jasmine.SpyObj<AlertController>;
   let toastController: jasmine.SpyObj<ToastController>;
-  let alertElement: { present: jasmine.Spy; onDidDismiss: jasmine.Spy };
   let toastElement: { present: jasmine.Spy };
   let callOrder: string[];
 
@@ -68,9 +66,15 @@ describe('RegisterSchoolPageComponent', () => {
       'requestBackgroundLocationAndroid',
       'setLocationFlowActive',
       'getBackgroundLocationOptionLabelAndroid',
+      'showBackgroundLocationExplainerAndroid',
     ]);
     // Default: API 29 and below (no settings page), so the explainer is skipped.
     locationService.getBackgroundLocationOptionLabelAndroid.and.resolveTo(null);
+    locationService.showBackgroundLocationExplainerAndroid.and.callFake(
+      async () => {
+        callOrder.push('explainer');
+      },
+    );
     locationService.setLocationFlowActive.and.callFake(async (active) => {
       callOrder.push(`flow:${active}`);
     });
@@ -82,24 +86,11 @@ describe('RegisterSchoolPageComponent', () => {
       return status('precise', true);
     });
 
-    alertElement = {
-      present: jasmine.createSpy('alert.present').and.callFake(async () => {
-        callOrder.push('alert:present');
-      }),
-      onDidDismiss: jasmine
-        .createSpy('alert.onDidDismiss')
-        .and.callFake(async () => {
-          callOrder.push('alert:dismissed');
-          return { role: 'confirm' };
-        }),
-    };
     toastElement = {
       present: jasmine.createSpy('toast.present').and.callFake(async () => {
         callOrder.push('toast:present');
       }),
     };
-    alertController = jasmine.createSpyObj('AlertController', ['create']);
-    alertController.create.and.resolveTo(alertElement as any);
     toastController = jasmine.createSpyObj('ToastController', ['create']);
     toastController.create.and.resolveTo(toastElement as any);
 
@@ -125,7 +116,6 @@ describe('RegisterSchoolPageComponent', () => {
         { provide: Router, useValue: router },
         { provide: LocationService, useValue: locationService },
         { provide: GIGA_APP_PLUGIN, useValue: plugin },
-        { provide: AlertController, useValue: alertController },
         { provide: ToastController, useValue: toastController },
         {
           provide: LoadingService,
@@ -164,7 +154,6 @@ describe('RegisterSchoolPageComponent', () => {
       TestBed.inject(TranslateService),
       TestBed.inject(LocationService),
       TestBed.inject(GIGA_APP_PLUGIN),
-      TestBed.inject(AlertController),
       TestBed.inject(ToastController),
     );
     (component as any).geolocation = geolocation;
@@ -386,6 +375,13 @@ describe('RegisterSchoolPageComponent', () => {
     });
 
     describe('"Allow all the time" explainer and reminder', () => {
+      const englishExplainer = {
+        title: 'Allow location all the time',
+        message:
+          'On the next screen, choose "Allow all the time", then tap Back to return to Giga Meter.',
+        button: 'Continue',
+      };
+
       beforeEach(() => {
         locationService.getBackgroundLocationOptionLabelAndroid.and.resolveTo(
           'Allow all the time',
@@ -395,19 +391,16 @@ describe('RegisterSchoolPageComponent', () => {
       it('shows the explainer, with the native label interpolated, after the foreground step and before the background request', async () => {
         await tickPrivacyCheckbox();
 
-        expect(alertController.create).toHaveBeenCalledTimes(1);
-        const options = alertController.create.calls.mostRecent().args[0]!;
-        expect(options.header).toBe('Allow location all the time');
-        expect(options.message).toBe(
-          'On the next screen, choose "Allow all the time", then tap Back to return to Giga Meter.',
-        );
-        expect(options.backdropDismiss).toBeFalse();
-        expect(options.buttons!.length).toBe(1);
-        expect((options.buttons![0] as any).text).toBe('Continue');
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).toHaveBeenCalledTimes(1);
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).toHaveBeenCalledWith(englishExplainer);
         expect(callOrder.indexOf('foreground')).toBeLessThan(
-          callOrder.indexOf('alert:present'),
+          callOrder.indexOf('explainer'),
         );
-        expect(callOrder.indexOf('alert:dismissed')).toBeLessThan(
+        expect(callOrder.indexOf('explainer')).toBeLessThan(
           callOrder.indexOf('background'),
         );
       });
@@ -419,31 +412,36 @@ describe('RegisterSchoolPageComponent', () => {
 
         await tickPrivacyCheckbox();
 
-        const message = alertController.create.calls.mostRecent().args[0]!
-          .message as string;
-        expect(message).toContain('choose "Permitir siempre", then tap Back');
-        expect(message).not.toContain('Allow all the time');
+        const options =
+          locationService.showBackgroundLocationExplainerAndroid.calls.mostRecent()
+            .args[0];
+        expect(options.message).toContain(
+          'choose "Permitir siempre", then tap Back',
+        );
+        expect(options.message).not.toContain('Allow all the time');
       });
 
       it('falls back to the English "Allow all the time" text when the explainer is built without a label', async () => {
         await (component as any).showBackgroundExplainer(null, false);
 
-        expect(alertController.create.calls.mostRecent().args[0]!.message).toBe(
-          'On the next screen, choose "Allow all the time", then tap Back to return to Giga Meter.',
-        );
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).toHaveBeenCalledWith(englishExplainer);
       });
 
-      it('escapes markup in a device-supplied label', async () => {
+      it('passes the device label through as-is, including characters that look like markup', async () => {
         locationService.getBackgroundLocationOptionLabelAndroid.and.resolveTo(
           '<img src=x onerror=alert(1)> & co',
         );
 
         await tickPrivacyCheckbox();
 
-        const message = alertController.create.calls.mostRecent().args[0]!
-          .message as string;
-        expect(message).not.toContain('<img');
-        expect(message).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; co');
+        const options =
+          locationService.showBackgroundLocationExplainerAndroid.calls.mostRecent()
+            .args[0];
+        expect(options.message).toContain('<img src=x onerror=alert(1)> & co');
+        expect(options.message).not.toContain('&lt;');
+        expect(options.message).not.toContain('&amp;');
       });
 
       it('skips the explainer and requests background directly when the label is null (API 29 and below)', async () => {
@@ -453,7 +451,9 @@ describe('RegisterSchoolPageComponent', () => {
 
         await tickPrivacyCheckbox();
 
-        expect(alertController.create).not.toHaveBeenCalled();
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).not.toHaveBeenCalled();
         expect(
           locationService.requestBackgroundLocationAndroid,
         ).toHaveBeenCalledTimes(1);
@@ -474,28 +474,33 @@ describe('RegisterSchoolPageComponent', () => {
 
         await tickPrivacyCheckbox();
 
-        const message = alertController.create.calls.mostRecent().args[0]!
-          .message as string;
-        expect(message).toContain('Keep "Use precise location" turned on.');
-        expect(message).toContain('choose "Allow all the time"');
+        const options =
+          locationService.showBackgroundLocationExplainerAndroid.calls.mostRecent()
+            .args[0];
+        expect(options.message).toBe(
+          'On the next screen, choose "Allow all the time", then tap Back to return to Giga Meter.\n\nKeep "Use precise location" turned on.',
+        );
+        expect(options.message).not.toContain('<br>');
       });
 
       it('leaves the precise-location line out when foreground is precise', async () => {
         await tickPrivacyCheckbox();
 
-        expect(
-          alertController.create.calls.mostRecent().args[0]!.message,
-        ).not.toContain('Use precise location');
+        const options =
+          locationService.showBackgroundLocationExplainerAndroid.calls.mostRecent()
+            .args[0];
+        expect(options.message).not.toContain('Use precise location');
+        expect(options.message).not.toContain('\n\n');
       });
 
-      it('requests background exactly once, and only after the user dismissed the alert', async () => {
+      it('requests background exactly once, and only after the user dismissed the explainer', async () => {
         let dismiss!: () => void;
-        alertElement.onDidDismiss.and.callFake(
+        locationService.showBackgroundLocationExplainerAndroid.and.callFake(
           () =>
             new Promise((resolve) => {
               dismiss = () => {
-                callOrder.push('alert:dismissed');
-                resolve({ role: 'confirm' });
+                callOrder.push('explainer');
+                resolve();
               };
             }),
         );
@@ -504,7 +509,9 @@ describe('RegisterSchoolPageComponent', () => {
         const inFlight = (component as any).locationFlowInFlight;
         await new Promise((resolve) => setTimeout(resolve, 20));
 
-        expect(alertElement.present).toHaveBeenCalledTimes(1);
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).toHaveBeenCalledTimes(1);
         expect(
           locationService.requestBackgroundLocationAndroid,
         ).not.toHaveBeenCalled();
@@ -515,60 +522,18 @@ describe('RegisterSchoolPageComponent', () => {
         expect(
           locationService.requestBackgroundLocationAndroid,
         ).toHaveBeenCalledTimes(1);
-        expect(callOrder.indexOf('alert:dismissed')).toBeLessThan(
+        expect(callOrder.indexOf('explainer')).toBeLessThan(
           callOrder.indexOf('background'),
         );
       });
 
-      it('keeps refreshing the flow flag while the alert stays open, and stops once it is dismissed', async () => {
-        jasmine.clock().install();
-
-        try {
-          let dismiss!: () => void;
-          alertElement.onDidDismiss.and.callFake(
-            () => new Promise((resolve) => (dismiss = () => resolve({}))),
-          );
-
-          component.isPrivacyChecked = true;
-          const inFlight = (component as any).locationFlowInFlight;
-          for (let i = 0; i < 30; i++) await Promise.resolve();
-
-          expect(alertElement.present).toHaveBeenCalledTimes(1);
-          const before = locationService.setLocationFlowActive.calls.count();
-
-          jasmine.clock().tick(90_000);
-
-          // 30 s refresh interval: three refreshes in 90 s, all "true".
-          const refreshes = locationService.setLocationFlowActive.calls
-            .allArgs()
-            .slice(before);
-          expect(refreshes).toEqual([[true], [true], [true]]);
-
-          dismiss();
-          await inFlight;
-          const afterDismiss = locationService.setLocationFlowActive.calls.count();
-
-          jasmine.clock().tick(120_000);
-
-          expect(locationService.setLocationFlowActive.calls.count()).toBe(
-            afterDismiss,
-          );
-          expect(
-            locationService.setLocationFlowActive.calls.mostRecent().args,
-          ).toEqual([false]);
-        } finally {
-          jasmine.clock().uninstall();
-        }
-      });
-
-      it('sets the flow flag again right after the alert is dismissed and still clears it at the end', async () => {
+      it('sets the flow flag again right after the explainer returns and still clears it at the end', async () => {
         await tickPrivacyCheckbox();
 
         expect(callOrder).toEqual([
           'flow:true',
           'foreground',
-          'alert:present',
-          'alert:dismissed',
+          'explainer',
           'flow:true',
           'background',
           'flow:false',
@@ -576,20 +541,10 @@ describe('RegisterSchoolPageComponent', () => {
         ]);
       });
 
-      it('clears the flow flag when the explainer cannot be dismissed cleanly', async () => {
-        alertElement.onDidDismiss.and.rejectWith(new Error('boom'));
-        spyOn(console, 'error');
-
-        await tickPrivacyCheckbox();
-
-        expect(locationService.setLocationFlowActive).toHaveBeenCalledWith(
-          false,
+      it('still requests background and clears the flow flag when the explainer rejects', async () => {
+        locationService.showBackgroundLocationExplainerAndroid.and.rejectWith(
+          new Error('boom'),
         );
-        expect(plugin.requestOnboardingBatteryPrompt).toHaveBeenCalledTimes(1);
-      });
-
-      it('still requests background and continues when the alert fails to present', async () => {
-        alertElement.present.and.rejectWith(new Error('overlay failed'));
         spyOn(console, 'error');
 
         await tickPrivacyCheckbox();
@@ -598,12 +553,17 @@ describe('RegisterSchoolPageComponent', () => {
         expect(
           locationService.requestBackgroundLocationAndroid,
         ).toHaveBeenCalledTimes(1);
+        expect(locationService.setLocationFlowActive).toHaveBeenCalledWith(
+          false,
+        );
         expect(plugin.requestOnboardingBatteryPrompt).toHaveBeenCalledTimes(1);
         expect(router.navigate).toHaveBeenCalledOnceWith(['/searchcountry']);
       });
 
-      it('still requests background when the alert cannot even be created', async () => {
-        alertController.create.and.rejectWith(new Error('no overlay'));
+      it('still requests background and clears the flow flag when the explainer throws', async () => {
+        locationService.showBackgroundLocationExplainerAndroid.and.throwError(
+          'not implemented',
+        );
         spyOn(console, 'error');
 
         await tickPrivacyCheckbox();
@@ -611,6 +571,9 @@ describe('RegisterSchoolPageComponent', () => {
         expect(
           locationService.requestBackgroundLocationAndroid,
         ).toHaveBeenCalledTimes(1);
+        expect(locationService.setLocationFlowActive).toHaveBeenCalledWith(
+          false,
+        );
       });
 
       it('still requests background when reading the native label fails unexpectedly', async () => {
@@ -621,7 +584,9 @@ describe('RegisterSchoolPageComponent', () => {
 
         await tickPrivacyCheckbox();
 
-        expect(alertController.create).not.toHaveBeenCalled();
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).not.toHaveBeenCalled();
         expect(plugin.requestOnboardingBatteryPrompt).toHaveBeenCalledTimes(1);
         expect(locationService.setLocationFlowActive).toHaveBeenCalledWith(
           false,
@@ -638,7 +603,9 @@ describe('RegisterSchoolPageComponent', () => {
         expect(
           locationService.getBackgroundLocationOptionLabelAndroid,
         ).not.toHaveBeenCalled();
-        expect(alertController.create).not.toHaveBeenCalled();
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).not.toHaveBeenCalled();
         expect(toastController.create).not.toHaveBeenCalled();
       });
 
@@ -654,7 +621,9 @@ describe('RegisterSchoolPageComponent', () => {
         expect(
           locationService.getBackgroundLocationOptionLabelAndroid,
         ).not.toHaveBeenCalled();
-        expect(alertController.create).not.toHaveBeenCalled();
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).not.toHaveBeenCalled();
         expect(
           locationService.requestBackgroundLocationAndroid,
         ).not.toHaveBeenCalled();
@@ -671,10 +640,12 @@ describe('RegisterSchoolPageComponent', () => {
         component.isPrivacyChecked = false;
         await tickPrivacyCheckbox();
 
-        expect(alertController.create).toHaveBeenCalledTimes(1);
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).toHaveBeenCalledTimes(1);
       });
 
-      it('presents no alert or toast once the page is destroyed', async () => {
+      it('presents no explainer or toast once the page is destroyed', async () => {
         locationService.requestBackgroundLocationAndroid.and.resolveTo(
           status('precise', false),
         );
@@ -682,21 +653,24 @@ describe('RegisterSchoolPageComponent', () => {
 
         await tickPrivacyCheckbox();
 
-        expect(alertController.create).not.toHaveBeenCalled();
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).not.toHaveBeenCalled();
         expect(toastController.create).not.toHaveBeenCalled();
         expect(locationService.setLocationFlowActive).toHaveBeenCalledWith(
           false,
         );
       });
 
-      it('shows no toast when the page is destroyed while the alert is open', async () => {
+      it('shows no toast when the page is destroyed while the explainer is open', async () => {
         locationService.requestBackgroundLocationAndroid.and.resolveTo(
           status('precise', false),
         );
-        alertElement.onDidDismiss.and.callFake(async () => {
-          component.ngOnDestroy();
-          return { role: 'confirm' };
-        });
+        locationService.showBackgroundLocationExplainerAndroid.and.callFake(
+          async () => {
+            component.ngOnDestroy();
+          },
+        );
 
         await tickPrivacyCheckbox();
 
@@ -741,7 +715,9 @@ describe('RegisterSchoolPageComponent', () => {
           expect(
             locationService.requestBackgroundLocationAndroid,
           ).toHaveBeenCalledTimes(1);
-          expect(alertController.create).toHaveBeenCalledTimes(1);
+          expect(
+            locationService.showBackgroundLocationExplainerAndroid,
+          ).toHaveBeenCalledTimes(1);
           expect(toastController.create).toHaveBeenCalledTimes(1);
         });
 
@@ -755,7 +731,9 @@ describe('RegisterSchoolPageComponent', () => {
 
           await tickPrivacyCheckbox();
 
-          expect(alertController.create).not.toHaveBeenCalled();
+          expect(
+            locationService.showBackgroundLocationExplainerAndroid,
+          ).not.toHaveBeenCalled();
           expect(toastController.create).toHaveBeenCalledTimes(1);
         });
 
@@ -815,7 +793,9 @@ describe('RegisterSchoolPageComponent', () => {
         expect(
           locationService.getBackgroundLocationOptionLabelAndroid,
         ).not.toHaveBeenCalled();
-        expect(alertController.create).not.toHaveBeenCalled();
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).not.toHaveBeenCalled();
         expect(toastController.create).not.toHaveBeenCalled();
         expect(router.navigate).not.toHaveBeenCalled();
       });
@@ -824,7 +804,9 @@ describe('RegisterSchoolPageComponent', () => {
         await (component as any).showBackgroundExplainer('Allow all the time', true);
         await (component as any).showBackgroundReminder();
 
-        expect(alertController.create).not.toHaveBeenCalled();
+        expect(
+          locationService.showBackgroundLocationExplainerAndroid,
+        ).not.toHaveBeenCalled();
         expect(toastController.create).not.toHaveBeenCalled();
       });
 
