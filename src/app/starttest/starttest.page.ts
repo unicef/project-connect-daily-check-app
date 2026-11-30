@@ -384,16 +384,26 @@ export class StarttestPage implements OnInit, OnDestroy {
       </div>`;
 
       this.loading.present(loadingMsg, 15000, 'pdcaLoaderClass', 'null');
-      this.networkService.getNetInfo().then((res) => {
-        this.connectionStatus = 'success';
-        if (this.loading.isStillLoading()) {
-          this.loading.dismiss();
+      this.networkService.getNetInfo().then(
+        (res) => {
+          this.connectionStatus = 'success';
+          if (this.loading.isStillLoading()) {
+            this.loading.dismiss();
+          }
+          if (res) {
+            this.accessInformation = res;
+            console.log(this.accessInformation);
+          }
+        },
+        // getNetInfo rejects ("Failed to fetch") when the PC is offline and
+        // every IP lookup failed. The page's own online check shows that.
+        (error) => {
+          console.log('Network info unavailable:', error?.message ?? error);
+          if (this.loading.isStillLoading()) {
+            this.loading.dismiss();
+          }
         }
-        if (res) {
-          this.accessInformation = res;
-          console.log(this.accessInformation);
-        }
-      });
+      );
     });
   }
 
