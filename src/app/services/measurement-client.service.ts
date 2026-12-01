@@ -18,7 +18,8 @@ import {
 } from '../utils/ndt-results.utils';
 import {
   LocateAccess,
-  lookupPriorityServer,
+  LocateCandidate,
+  lookupPriorityServers,
   readLocateParams,
 } from '../utils/locate.utils';
 import { withTimeout } from '../utils/with-timeout.utils';
@@ -54,6 +55,12 @@ interface MeasurementRun {
   testStartedAt: number | null;
   /** The last error ndt7 reported through its error callback. */
   ndtError: string | null;
+  /** How many M-Lab servers the test was started on, retries included. */
+  serversTried: number;
+  /** The last server the test was started on. */
+  serverMachine: string | null;
+  /** Servers whose download failed, so the test moved to the next one. */
+  failedServers: string[];
   wifiStatus: string | null;
   ssidSource: string | null;
   deviceIdentityRead: boolean | null;
@@ -92,6 +99,9 @@ export class MeasurementClientService {
   // connection timer when the test starts, before it knows the server, so a
   // lookup slower than this ends the test with no download result anyway.
   private readonly serverLookupTimeoutMs = 10 * 1000;
+  // The access tokens in Locate's server URLs last about a minute from its
+  // reply. Past this, the test doesn't start another server from that reply.
+  private readonly locateTokenLifetimeMs = 50 * 1000;
   private readonly measurementNotificationActivity = new BehaviorSubject<any>(
     {}
   ).asObservable();
@@ -225,6 +235,9 @@ export class MeasurementClientService {
       prepMs: null,
       testStartedAt: null,
       ndtError: null,
+      serversTried: 0,
+      serverMachine: null,
+      failedServers: [],
       wifiStatus: null,
       ssidSource: null,
       deviceIdentityRead: null,
@@ -359,7 +372,8 @@ export class MeasurementClientService {
    * fails in any way (bad token, rate limit, timeout), ndt7-js finds the server
    * through the public lookup as it did before, with a time limit (see
    * runNdt7WithPublicLookup). The record keeps which lookup was used, and why
-   * the priority one was not.
+   * the priority one was not. Servers from the priority lookup that refuse
+   * the download are skipped for the next one (see runOnFirstWorkingServer).
    */
   private async runNdt7(measurementRecord: any): Promise<number> {
     const callbacks = this.getTestCallbacks(measurementRecord);
@@ -370,11 +384,10 @@ export class MeasurementClientService {
     // null means the public lookup.
     const access: LocateAccess | null = await this.locateAccess.get();
 
-    let priority: Awaited<ReturnType<typeof lookupPriorityServer>> | null =
-      null;
+    let candidates: LocateCandidate[] | null = null;
     if (access) {
       try {
-        priority = await lookupPriorityServer(
+        candidates = await lookupPriorityServers(
           access,
           this.testConfig.metadata,
           this.priorityLookupTimeoutMs,
@@ -388,17 +401,85 @@ export class MeasurementClientService {
         );
       }
     }
-    if (!priority) {
+    if (!candidates) {
       return this.runNdt7WithPublicLookup(callbacks);
     }
 
-    // What ndt7.test does after its own lookup.
-    callbacks.serverChosen(priority.server);
     measurementRecord.locateTier = 'priority';
-    const urls = Promise.resolve(priority.urls);
-    const download = await ndt7.downloadTest(this.testConfig, callbacks, urls);
-    const upload = await ndt7.uploadTest(this.testConfig, callbacks, urls);
-    return download + upload;
+    return this.runOnFirstWorkingServer(
+      candidates,
+      callbacks,
+      measurementRecord
+    );
+  }
+
+  /**
+   * Runs the test on the first server, in Locate's order, whose download
+   * works, and the upload on that same server. A server whose download fails
+   * (refused at connect, or over without any speed) is left for the next one,
+   * until all have been tried. M-Lab asked for this after one of its servers
+   * turned away about half of all downloads from Uzbekistan: a node over its
+   * sending limit refuses new downloads with HTTP 503 but still takes uploads.
+   *
+   * A failed attempt is not shown as an error on the test page, which resets
+   * itself on one; only the test failing for good is. No further server is
+   * started once Locate's tokens may have run out.
+   */
+  private async runOnFirstWorkingServer(
+    candidates: LocateCandidate[],
+    callbacks: ReturnType<MeasurementClientService['getTestCallbacks']>,
+    measurementRecord: any
+  ): Promise<number> {
+    const lookedUpAt = Date.now();
+    const downloadCallbacks = {
+      ...callbacks,
+      error: (err: Error | string) => {
+        const message = this.recordNdtError(err);
+        console.warn('Download failed on this server:', message);
+      },
+    };
+
+    for (const [index, { server, urls }] of candidates.entries()) {
+      if (index > 0 && Date.now() - lookedUpAt > this.locateTokenLifetimeMs) {
+        console.warn(
+          'Locate reply too old to try another server; giving up on it'
+        );
+        break;
+      }
+      // What ndt7.test does after its own lookup.
+      callbacks.serverChosen(server);
+      // A failed attempt may have left part of a download behind.
+      delete measurementRecord.results[DOWNLOAD_LEG];
+      measurementRecord.snapLog.s2cRate = [];
+
+      const targets = Promise.resolve(urls);
+      const download = await ndt7.downloadTest(
+        this.testConfig,
+        downloadCallbacks,
+        targets
+      );
+      if (hasClientResult(measurementRecord.results[DOWNLOAD_LEG])) {
+        const upload = await ndt7.uploadTest(
+          this.testConfig,
+          callbacks,
+          targets
+        );
+        return download + upload;
+      }
+
+      const machine = server?.machine ?? 'unknown';
+      this.run?.failedServers.push(machine);
+      const next =
+        index < candidates.length - 1
+          ? 'trying the next server'
+          : 'no server left';
+      console.warn(`No download result from ${machine}; ${next}`);
+    }
+
+    // Same message as a test whose download never finished, so failures
+    // stay comparable (error_code no_result).
+    this.setPhase('download');
+    throw new Error('The download test did not produce a result');
   }
 
   private setPhase(phase: MeasurementPhase): void {
@@ -445,6 +526,11 @@ export class MeasurementClientService {
       ssid_source: run?.ssidSource ?? null,
       device_identity_read: run?.deviceIdentityRead ?? null,
       device_context_read: run?.deviceContextRead ?? null,
+      // M-Lab servers the test was started on, the last one, and those whose
+      // download failed so the test moved on.
+      servers_tried: run?.serversTried ?? null,
+      server_machine: run?.serverMachine ?? null,
+      failed_servers: run ? [...run.failedServers] : [],
     };
   }
 
@@ -667,6 +753,10 @@ export class MeasurementClientService {
     };
     measurementRecord.mlabInformation = serverInformation;
     console.log('Normalized server information:', serverInformation);
+    if (this.run) {
+      this.run.serversTried += 1;
+      this.run.serverMachine = server?.machine ?? null;
+    }
     this.setPhase('download');
     this.broadcastMeasurementStatus('server_chosen', {
       server: { machine: server?.machine, location: server?.location },
@@ -749,13 +839,19 @@ export class MeasurementClientService {
     this.updateProgress('finished_c2s', data, elapsedSeconds);
   };
 
-  private onError = (err: Error | string): void => {
+  /** Keeps the error ndt7 reported for the failure event, and returns it. */
+  private recordNdtError(err: Error | string): string {
     // ndt7 passes worker errors through as plain strings.
     const message = err instanceof Error ? err.message : String(err);
-    console.error('Error while running the test:', message);
     if (this.run) {
       this.run.ndtError = sanitizeMessage(message);
     }
+    return message;
+  }
+
+  private onError = (err: Error | string): void => {
+    const message = this.recordNdtError(err);
+    console.error('Error while running the test:', message);
 
     // Check if this is a locate server error
     const isLocateServerError =

@@ -109,8 +109,8 @@ app instance at the same school by itself (`registration_completed`,
 |---|---|---|
 | `measurement_started` | A test starts | `trigger` (`first` / `manual` / `startup` / `daily`), `slot` (`morning` / `afternoon` / `evening` / `startup`) |
 | `measurement_retrying` | Locate server failed, retrying | `attempt`, `phase`, `error_code` |
-| `measurement_completed` | Test finished and saved | `duration_ms`, `ping_ms`, `prep_ms`, `test_ms`, `uploaded`, `server_country`, `metro_rank`, `locate_tier` (`priority` / `public`), `priority_locate_error`, `download_server_measurement`, `upload_server_measurement`, `wifi_status`, `ssid_source`, `device_identity_read`, `device_context_read` |
-| `measurement_failed` | Test failed for good | `phase` (`ping` / `prep` / `net_info` / `locate` / `download` / `upload` / `finalize`), `error_code`, `ndt_error` + failure fields |
+| `measurement_completed` | Test finished and saved | `duration_ms`, `ping_ms`, `prep_ms`, `test_ms`, `uploaded`, `server_country`, `metro_rank`, `locate_tier` (`priority` / `public`), `priority_locate_error`, `download_server_measurement`, `upload_server_measurement`, `wifi_status`, `ssid_source`, `device_identity_read`, `device_context_read`, `servers_tried`, `server_machine`, `failed_servers` |
+| `measurement_failed` | Test failed for good | `phase` (`ping` / `prep` / `net_info` / `locate` / `download` / `upload` / `finalize`), `error_code`, `ndt_error`, `servers_tried`, `server_machine`, `failed_servers` + failure fields |
 | `scheduled_test_rescheduled` | Scheduled test retried later | `reason` (`no_network` / `test_failed`), `retry_attempt`, `delay_ms` (offline: first retry only) |
 | `scheduled_test_missed` | A window ended without a test (once per window), or the startup test found no network (`slot` = `startup`; offline retries after the first are not sent) | `reason` (`slot_ended_before_run` = PC off or asleep, `no_network`, `test_failed`), `retry_attempts` |
 | `measurement_uploaded` | Delivered in realtime | `notes`, `scheduled_slot`, geolocation fields (below) |
@@ -121,6 +121,15 @@ app instance at the same school by itself (`registration_completed`,
 
 `error_code` for tests: `locate_failed`, `no_result`, `websocket_error`,
 `timeout`, `network`, `unknown`.
+
+When a server from the priority lookup refuses the download (an M-Lab node over
+its sending limit answers HTTP 503 to downloads but still takes uploads), the
+test moves to the next server in the same Locate reply, until all have been
+tried, and runs the upload on the server whose download worked.
+`servers_tried` counts the servers the test was started on, `server_machine` is
+the last one, and `failed_servers` lists those whose download failed. A test
+whose download fails on every server ends with `phase` `download` and
+`error_code` `no_result`, without an upload.
 
 Pings: every 15 minutes from 08:00 to 20:00, and before each speed test
 unless a ping got a reply in the last 15 minutes. A check that gets no reply

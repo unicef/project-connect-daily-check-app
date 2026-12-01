@@ -963,6 +963,37 @@ describe('MeasurementClientService ndt7 integration', () => {
     };
     const savedRecord = () =>
       (service as any).finalizeMeasurement.calls.mostRecent().args[0];
+    // What ndt7 does when a download works, and when the server refuses it
+    // (the WebSocket fails, so no complete callback and exit code 1).
+    const downloadWorks = async (_config: any, callbacks: any) => {
+      callbacks.downloadComplete({
+        LastClientMeasurement: { MeanClientMbps: 20, ElapsedTime: 10 },
+      });
+      return 0;
+    };
+    const downloadRefused = async (_config: any, callbacks: any) => {
+      callbacks.error('error');
+      return 1;
+    };
+    const mumbai = (leg: string) =>
+      `wss://mlab2-bom04.mlab-oti.measurement-lab.org/ndt/v7/${leg}?access_token=other-token&locate_version=v2&metro_rank=0`;
+    const twoServers = {
+      results: [
+        locateReply.results[0],
+        {
+          machine: 'mlab2-bom04.mlab-oti.measurement-lab.org',
+          location: { city: 'Mumbai', country: 'IN' },
+          urls: {
+            'wss:///ndt/v7/download': mumbai('download'),
+            'wss:///ndt/v7/upload': mumbai('upload'),
+          },
+        },
+      ],
+    };
+    const statuses = () =>
+      sharedService.broadcast.calls
+        .allArgs()
+        .map((args: any[]) => args[2].testStatus);
     let fetchSpy: jasmine.Spy;
     let downloadSpy: jasmine.Spy;
     let uploadSpy: jasmine.Spy;
@@ -971,7 +1002,7 @@ describe('MeasurementClientService ndt7 integration', () => {
       fetchSpy = spyOn(window, 'fetch').and.callFake(async () =>
         new Response(JSON.stringify(locateReply), { status: 200 })
       );
-      downloadSpy = spyOn(ndt7, 'downloadTest').and.resolveTo(0);
+      downloadSpy = spyOn(ndt7, 'downloadTest').and.callFake(downloadWorks);
       uploadSpy = spyOn(ndt7, 'uploadTest').and.resolveTo(0);
       spyOn(console, 'warn');
     });
@@ -1076,6 +1107,123 @@ describe('MeasurementClientService ndt7 integration', () => {
 
       expect(ndt7TestSpy).toHaveBeenCalledTimes(1);
       expect(savedRecord().priorityLocateError).toBe('timeout');
+    });
+
+    describe('when a server refuses the download', () => {
+      beforeEach(() => {
+        locateAccess.get.and.resolveTo({ token, locateUrl: null });
+        fetchSpy.and.callFake(
+          async () => new Response(JSON.stringify(twoServers), { status: 200 })
+        );
+      });
+
+      it('moves to the next server, and runs the upload there', async () => {
+        downloadSpy.and.callFake(async (config: any, callbacks: any) =>
+          downloadSpy.calls.count() === 1
+            ? downloadRefused(config, callbacks)
+            : downloadWorks(config, callbacks)
+        );
+
+        await service.runTest('manual');
+
+        expect(downloadSpy).toHaveBeenCalledTimes(2);
+        expect(await downloadSpy.calls.argsFor(1)[2]).toEqual({
+          '///ndt/v7/download': mumbai('download'),
+          '///ndt/v7/upload': mumbai('upload'),
+        });
+        expect(uploadSpy).toHaveBeenCalledTimes(1);
+        expect(await uploadSpy.calls.mostRecent().args[2]).toEqual({
+          '///ndt/v7/download': mumbai('download'),
+          '///ndt/v7/upload': mumbai('upload'),
+        });
+        expect(savedRecord().mlabInformation.city).toBe('Mumbai');
+        expect(savedRecord().locateTier).toBe('priority');
+        expect(event('measurement_completed')).toEqual(
+          jasmine.objectContaining({
+            servers_tried: 2,
+            server_machine: 'mlab2-bom04.mlab-oti.measurement-lab.org',
+            failed_servers: ['mlab1-mad06.mlab-oti.measurement-lab.org'],
+          })
+        );
+      });
+
+      it('does not show the refused attempt as an error on the test page', async () => {
+        downloadSpy.and.callFake(async (config: any, callbacks: any) =>
+          downloadSpy.calls.count() === 1
+            ? downloadRefused(config, callbacks)
+            : downloadWorks(config, callbacks)
+        );
+
+        await service.runTest('manual');
+
+        expect(statuses()).not.toContain('error');
+        const chosen = statuses().filter((s: string) => s === 'server_chosen');
+        expect(chosen.length).toBe(2);
+      });
+
+      it('fails the test without an upload when every server refuses', async () => {
+        downloadSpy.and.callFake(downloadRefused);
+
+        await expectAsync(service.runTest('daily')).toBeRejectedWithError(
+          'The download test did not produce a result'
+        );
+
+        expect(downloadSpy).toHaveBeenCalledTimes(2);
+        expect(uploadSpy).not.toHaveBeenCalled();
+        expect(statuses()).toContain('error');
+        expect(event('measurement_failed')).toEqual(
+          jasmine.objectContaining({
+            phase: 'download',
+            error_code: 'no_result',
+            ndt_error: 'error',
+            servers_tried: 2,
+            failed_servers: [
+              'mlab1-mad06.mlab-oti.measurement-lab.org',
+              'mlab2-bom04.mlab-oti.measurement-lab.org',
+            ],
+          })
+        );
+      });
+
+      it('moves on from a download that ended without any speed', async () => {
+        // ndt7 completes a leg whose WebSocket never opened after 10 s, with
+        // no measurement in it.
+        downloadSpy.and.callFake(async (config: any, callbacks: any) => {
+          if (downloadSpy.calls.count() === 1) {
+            callbacks.downloadComplete({});
+            return 0;
+          }
+          return downloadWorks(config, callbacks);
+        });
+
+        await service.runTest('manual');
+
+        expect(downloadSpy).toHaveBeenCalledTimes(2);
+        expect(savedRecord().mlabInformation.city).toBe('Mumbai');
+        const download = savedRecord().results['NDTResult.S2C'];
+        expect(download.LastClientMeasurement.MeanClientMbps).toBe(20);
+      });
+
+      it('does not start another server once the Locate reply is too old', async () => {
+        (service as any).locateTokenLifetimeMs = -1;
+        downloadSpy.and.callFake(downloadRefused);
+
+        await expectAsync(service.runTest('manual')).toBeRejected();
+
+        expect(downloadSpy).toHaveBeenCalledTimes(1);
+        expect(uploadSpy).not.toHaveBeenCalled();
+      });
+
+      it('stays on the first server when its download works', async () => {
+        await service.runTest('manual');
+
+        expect(downloadSpy).toHaveBeenCalledTimes(1);
+        expect(uploadSpy).toHaveBeenCalledTimes(1);
+        expect(savedRecord().mlabInformation.city).toBe('Madrid');
+        expect(event('measurement_completed')).toEqual(
+          jasmine.objectContaining({ servers_tried: 1, failed_servers: [] })
+        );
+      });
     });
 
     it('keeps the token out of logs and status events', async () => {

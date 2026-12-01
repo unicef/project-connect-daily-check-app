@@ -81,22 +81,30 @@ export interface NdtUrls {
   '///ndt/v7/upload': string;
 }
 
+/** One server from a Locate reply, with the target URLs a test connects to. */
+export interface LocateCandidate {
+  server: any;
+  urls: NdtUrls;
+}
+
 /**
- * Asks the priority lookup for a server, the way ndt7-js asks the public one:
- * the first result wins, and its wss URLs (which carry the server's own
- * access token) are what the test connects to.
+ * Asks the priority lookup for servers. Locate answers with up to four, best
+ * first; every one with wss URLs (which carry that server's own access token)
+ * comes back, in Locate's order. The test starts on the first and moves to the
+ * next when a server refuses the download (see MeasurementClientService). The
+ * tokens last about a minute from the reply.
  *
  * Rejects with a short reason ('HTTP 401', 'timeout', …) on any failure, so
  * the caller can fall back to the public lookup and keep the reason with the
  * test. `onDiscovery` gets the URL without its query string, which may carry
  * a key.
  */
-export async function lookupPriorityServer(
+export async function lookupPriorityServers(
   access: LocateAccess,
   metadata: Record<string, string>,
   timeoutMs: number,
   onDiscovery: (loadbalancer: URL) => void = () => undefined
-): Promise<{ server: any; urls: NdtUrls }> {
+): Promise<LocateCandidate[]> {
   const url = new URL(access.locateUrl || PRIORITY_LOCATE_URL);
   for (const [name, value] of Object.entries(metadata)) {
     url.searchParams.set(name, value);
@@ -123,14 +131,20 @@ export async function lookupPriorityServer(
   }
 
   const body = await response.json().catch(() => null);
-  const server = body?.results?.[0];
-  const download = server?.urls?.['wss:///ndt/v7/download'];
-  const upload = server?.urls?.['wss:///ndt/v7/upload'];
-  if (typeof download !== 'string' || typeof upload !== 'string') {
+  const results: any[] = Array.isArray(body?.results) ? body.results : [];
+  const candidates: LocateCandidate[] = [];
+  for (const server of results) {
+    const download = server?.urls?.['wss:///ndt/v7/download'];
+    const upload = server?.urls?.['wss:///ndt/v7/upload'];
+    if (typeof download === 'string' && typeof upload === 'string') {
+      candidates.push({
+        server,
+        urls: { '///ndt/v7/download': download, '///ndt/v7/upload': upload },
+      });
+    }
+  }
+  if (!candidates.length) {
     throw new Error('no server in reply');
   }
-  return {
-    server,
-    urls: { '///ndt/v7/download': download, '///ndt/v7/upload': upload },
-  };
+  return candidates;
 }
