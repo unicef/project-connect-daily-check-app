@@ -1,6 +1,6 @@
 import {
   PRIORITY_LOCATE_URL,
-  lookupPriorityServer,
+  lookupPriorityServers,
   readLocateParams,
 } from './locate.utils';
 
@@ -75,7 +75,7 @@ describe('readLocateParams', () => {
   });
 });
 
-describe('lookupPriorityServer', () => {
+describe('lookupPriorityServers', () => {
   const metadata = { client_name: 'giga-meter', client_version: '2.0.4' };
   const server = {
     machine: 'mlab1-mad06.mlab-oti.measurement-lab.org',
@@ -98,7 +98,7 @@ describe('lookupPriorityServer', () => {
   it('asks the priority lookup with the token and our metadata', async () => {
     const discovered: URL[] = [];
 
-    const found = await lookupPriorityServer(
+    const found = await lookupPriorityServers(
       { token: 'jwt', locateUrl: null },
       metadata,
       1000,
@@ -111,17 +111,51 @@ describe('lookupPriorityServer', () => {
     );
     expect(init.headers).toEqual({ Authorization: 'Bearer jwt' });
     expect(discovered.map(String)).toEqual([PRIORITY_LOCATE_URL]);
-    expect(found.server).toEqual(server);
-    expect(found.urls).toEqual({
+    // The second result has no URLs, so it is not a server to test on.
+    expect(found.length).toBe(1);
+    expect(found[0].server).toEqual(server);
+    expect(found[0].urls).toEqual({
       '///ndt/v7/download': server.urls['wss:///ndt/v7/download'],
       '///ndt/v7/upload': server.urls['wss:///ndt/v7/upload'],
     });
   });
 
+  it("returns every server with wss URLs, in Locate's order", async () => {
+    const other = (name: string) => ({
+      machine: name,
+      urls: {
+        'wss:///ndt/v7/download': `wss://${name}/ndt/v7/download?access_token=t`,
+        'wss:///ndt/v7/upload': `wss://${name}/ndt/v7/upload?access_token=t`,
+      },
+    });
+    const wsOnly = {
+      machine: 'ws-only',
+      urls: { 'ws:///ndt/v7/download': 'ws://ws-only/download' },
+    };
+    fetchSpy.and.callFake(async () =>
+      reply({ results: [server, wsOnly, other('third'), other('fourth')] })
+    );
+
+    const found = await lookupPriorityServers(
+      { token: 'jwt', locateUrl: null },
+      metadata,
+      1000
+    );
+
+    expect(found.map((candidate) => candidate.server.machine)).toEqual([
+      server.machine,
+      'third',
+      'fourth',
+    ]);
+    expect(found[2].urls['///ndt/v7/upload']).toBe(
+      'wss://fourth/ndt/v7/upload?access_token=t'
+    );
+  });
+
   it('keeps a key in the given URL out of the discovery callback', async () => {
     const discovered: URL[] = [];
 
-    await lookupPriorityServer(
+    await lookupPriorityServers(
       { token: null, locateUrl: 'https://locate.example.org/v2/p?key=secret' },
       metadata,
       1000,
@@ -136,7 +170,7 @@ describe('lookupPriorityServer', () => {
     fetchSpy.and.callFake(async () => reply({ error: { status: 429 } }, 429));
 
     await expectAsync(
-      lookupPriorityServer({ token: 'jwt', locateUrl: null }, metadata, 1000)
+      lookupPriorityServers({ token: 'jwt', locateUrl: null }, metadata, 1000)
     ).toBeRejectedWithError('HTTP 429');
   });
 
@@ -144,19 +178,19 @@ describe('lookupPriorityServer', () => {
     for (const body of [{}, { results: [] }, { results: [{ urls: {} }] }]) {
       fetchSpy.and.callFake(async () => reply(body));
       await expectAsync(
-        lookupPriorityServer({ token: 'jwt', locateUrl: null }, metadata, 1000)
+        lookupPriorityServers({ token: 'jwt', locateUrl: null }, metadata, 1000)
       ).toBeRejectedWithError('no server in reply');
     }
     fetchSpy.and.callFake(async () => new Response('<html>', { status: 200 }));
     await expectAsync(
-      lookupPriorityServer({ token: 'jwt', locateUrl: null }, metadata, 1000)
+      lookupPriorityServers({ token: 'jwt', locateUrl: null }, metadata, 1000)
     ).toBeRejectedWithError('no server in reply');
   });
 
   it('rejects when the lookup cannot be read, and on a timeout', async () => {
     fetchSpy.and.rejectWith(new TypeError('Failed to fetch'));
     await expectAsync(
-      lookupPriorityServer({ token: 'jwt', locateUrl: null }, metadata, 1000)
+      lookupPriorityServers({ token: 'jwt', locateUrl: null }, metadata, 1000)
     ).toBeRejectedWithError('refused or unreachable');
 
     fetchSpy.and.callFake(
@@ -166,7 +200,7 @@ describe('lookupPriorityServer', () => {
         )
     );
     await expectAsync(
-      lookupPriorityServer({ token: 'jwt', locateUrl: null }, metadata, 10)
+      lookupPriorityServers({ token: 'jwt', locateUrl: null }, metadata, 10)
     ).toBeRejectedWithError('timeout');
   });
 });
