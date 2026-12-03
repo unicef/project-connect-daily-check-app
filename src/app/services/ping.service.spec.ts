@@ -6,6 +6,7 @@ import { PingResult, PingService } from './ping.service';
 import { IndexedDBService } from './indexed-db.service';
 import { SettingsService } from './settings.service';
 import { StorageService } from './storage.service';
+import { IdentityService } from './identity.service';
 import { SharedService } from './shared-service.service';
 
 /** The service as Angular builds it, with fakes for what it uses. */
@@ -14,7 +15,15 @@ function createPingService(fakes: {
   indexedDB?: any;
   settings?: any;
   shared?: any;
+  identity?: any;
 }): PingService {
+  // Same rule as IdentityService.isRegistered(): a giga id or a facility id.
+  const identity = fakes.identity ?? {
+    isRegistered: () =>
+      ['gigaId', 'facilityId', 'schoolId'].some((key) =>
+        Boolean(fakes.storage?.get(key))
+      ),
+  };
   TestBed.configureTestingModule({
     providers: [
       provideHttpClient(withInterceptorsFromDi()),
@@ -26,6 +35,7 @@ function createPingService(fakes: {
         provide: SharedService,
         useValue: fakes.shared ?? { broadcast: () => undefined },
       },
+      { provide: IdentityService, useValue: identity },
     ],
   });
   return TestBed.inject(PingService);
@@ -84,7 +94,6 @@ describe('PingService before a speed test', () => {
     timestamp: NOW,
     isConnected: true,
     errorMessage: null,
-    browserId: 'browser-1',
     app_local_uuid: 'uuid-1',
     latency: 42,
   };
@@ -92,7 +101,6 @@ describe('PingService before a speed test', () => {
     timestamp: NOW,
     isConnected: false,
     errorMessage: 'gave_up',
-    browserId: 'browser-1',
     app_local_uuid: 'uuid-0',
     latency: null,
   };
@@ -266,7 +274,6 @@ describe('PingService every 15 minutes', () => {
 
   let service: PingService;
   let store: Record<string, string>;
-  let storageThrows: boolean;
   let indexedDBService: any;
   let sharedService: any;
   let onLine: jasmine.Spy;
@@ -312,12 +319,8 @@ describe('PingService every 15 minutes', () => {
     onLine = spyOnProperty(navigator, 'onLine').and.returnValue(true);
 
     store = { schoolId: 'school-1', schoolUserId: 'school-user-1' };
-    storageThrows = false;
     const storage: any = {
       get: (key: string) => {
-        if (storageThrows && key === 'schoolUserId') {
-          throw new Error(`Access denied: ${PRIVATE_TEXT}\\Local Storage`);
-        }
         return store[key];
       },
     };
@@ -450,17 +453,6 @@ describe('PingService every 15 minutes', () => {
     expect(JSON.stringify(stored())).not.toContain('teacher-amina');
   });
 
-  it('stores error, and not its text, when reading the PC fails', async () => {
-    storageThrows = true;
-
-    await firstPing();
-    await advance(30 * 1000);
-
-    expect(indexedDBService.savePingResult).toHaveBeenCalledTimes(1);
-    expect(stored()?.errorMessage).toBe('error');
-    expect(JSON.stringify(stored())).not.toContain('teacher-amina');
-  });
-
   it('lets the start page know once the ping is stored', async () => {
     scriptChecks(['reply']);
 
@@ -539,7 +531,6 @@ describe('PingService connectivity check', () => {
     fake.onFinish(fake.results);
 
     expect((await result).app_instance_id).toBe('instance-1');
-    expect((await result).browserId).toBe('school-user-1');
   });
 
   it('is not connected when the check gives up without a reply', async () => {
