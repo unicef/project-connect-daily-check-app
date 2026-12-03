@@ -240,7 +240,7 @@
   "releaseNotes": {
     "2.0.4": {
       "title": "Testes de velocidade mais confiáveis e suporte ao idioma tadjique",
-      "date": "Segunda-feira, 16 de novembro de 2026",
+      "date": "Segunda-feira, 30 de novembro de 2026",
       "items": [
         "Obtenha testes de velocidade e verificações de Ping mais confiáveis.",
         "Registre sua escola com mais facilidade.",
@@ -271,6 +271,7 @@
     "confirmText": "Digite <strong class=\"school-id-highlight\">{{ schoolId }}</strong> para confirmar o ID da sua {{facility}} e cancelar o registro.",
     "placeholder": "Digite o ID da sua {{facility}}",
     "errorMessage": "O ID não corresponde. Por favor, tente novamente.",
+    "notLoggedOut": "A sessão não foi encerrada: para encerrar a sessão é necessária uma ligação à internet. Verifique a sua ligação e tente novamente.",
     "logoutButton": "Encerrar sessão",
     "cancelButton": "Cancelar"
   },

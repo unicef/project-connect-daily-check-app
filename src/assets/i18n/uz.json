@@ -240,7 +240,7 @@
   "releaseNotes": {
     "2.0.4": {
       "title": "Ishonchliroq tezlik testlari va tojik tilini qo‘llab-quvvatlash",
-      "date": "Dushanba, 2026-yil 16-noyabr",
+      "date": "Dushanba, 2026-yil 30-noyabr",
       "items": [
         "Ishonchliroq tezlik testlari va Ping tekshiruvlaridan foydalaning",
         "Maktabingizni osonroq ro‘yxatdan o‘tkazing",
@@ -271,6 +271,7 @@
     "confirmText": "Ro‘yxatdan chiqarish uchun <strong class=\"school-id-highlight\">{{ schoolId }}</strong> ni kiriting va {{facility}} ID raqamini tasdiqlang.",
     "placeholder": "{{facility}} ID raqamini kiriting",
     "errorMessage": "ID raqami mos kelmadi. Iltimos, qayta urinib ko‘ring.",
+    "notLoggedOut": "Chiqish amalga oshmadi: chiqish uchun internet aloqasi kerak. Internet aloqasini tekshiring va qayta urinib ko‘ring.",
     "logoutButton": "Chiqish",
     "cancelButton": "Bekor qilish"
   },

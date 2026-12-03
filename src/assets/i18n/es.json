@@ -240,7 +240,7 @@
   "releaseNotes": {
     "2.0.4": {
       "title": "Pruebas de velocidad más fiables y soporte para el idioma tayiko",
-      "date": "Lunes, 16 de noviembre de 2026",
+      "date": "Lunes, 30 de noviembre de 2026",
       "items": [
         "Obtenga pruebas de velocidad y comprobaciones de Ping más fiables.",
         "Registre su escuela más fácilmente.",
@@ -271,6 +271,7 @@
     "confirmText": "Escriba <strong class=\"school-id-highlight\">{{ schoolId }}</strong> para confirmar el ID de su {{facility}} y cancelar el registro.",
     "placeholder": "Ingrese el ID de su {{facility}}",
     "errorMessage": "El ID no coincide. Por favor, inténtelo de nuevo.",
+    "notLoggedOut": "No se ha cerrado la sesión: para cerrar sesión se necesita conexión a Internet. Compruebe su conexión e inténtelo de nuevo.",
     "logoutButton": "Cerrar sesión",
     "cancelButton": "Cancelar"
   },

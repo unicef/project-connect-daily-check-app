@@ -240,7 +240,7 @@
   "releaseNotes": {
     "2.0.4": {
       "title": "Des tests de vitesse plus fiables et la prise en charge du tadjik",
-      "date": "Lundi, 16 novembre 2026",
+      "date": "Lundi, 30 novembre 2026",
       "items": [
         "Profitez de tests de vitesse et de contrôles Ping plus fiables",
         "Enregistrez votre école plus facilement",
@@ -271,6 +271,7 @@
     "confirmText": "Veuillez saisir <strong class=\"school-id-highlight\">{{ schoolId }}</strong> pour confirmer l'identifiant de votre {{facility}} et annuler l'enregistrement.",
     "placeholder": "Saisissez l'identifiant de votre {{facility}}",
     "errorMessage": "L'identifiant ne correspond pas. Veuillez réessayer.",
+    "notLoggedOut": "La déconnexion n'a pas eu lieu : elle nécessite une connexion Internet. Vérifiez votre connexion, puis réessayez.",
     "logoutButton": "Se déconnecter",
     "cancelButton": "Annuler"
   },
