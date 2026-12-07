@@ -32,6 +32,15 @@ export interface PingResult {
   app_instance_id?: string | null;
 }
 
+/**
+ * Pings are on unless the flags turn them off. A flag set that leaves
+ * pingService out (as the v2 flags of a backend without it do, or an empty
+ * set when the flags can't be fetched) must not stop every ping.
+ */
+function pingsTurnedOff(featureFlags: any): boolean {
+  return featureFlags?.pingService === false;
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -106,7 +115,7 @@ export class PingService {
         return;
       }
       const featureFlags = await this.settingsService.getFeatureFlags();
-      if (!featureFlags?.pingService) {
+      if (pingsTurnedOff(featureFlags)) {
         return;
       }
       if (await this.pingedInLast(this.SPEED_TEST_PING_GAP)) {
@@ -188,7 +197,7 @@ export class PingService {
 
       if (!this.identityService.isRegistered()) {
         console.log('No registration found, skipping Ping service');
-      } else if (!featureFlags?.pingService) {
+      } else if (pingsTurnedOff(featureFlags)) {
         console.log('Ping service disabled by feature flags');
       } else {
         const result = await this.performCheck();

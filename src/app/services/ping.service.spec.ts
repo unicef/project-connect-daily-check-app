@@ -211,6 +211,22 @@ describe('PingService before a speed test', () => {
     expect(checkConnectivity).not.toHaveBeenCalled();
   });
 
+  it('pings when the flags leave pingService out', async () => {
+    settingsService.getFeatureFlags.and.resolveTo({ ping: false, TT: true });
+
+    await service.pingBeforeSpeedTest();
+
+    expect(indexedDBService.savePingResult).toHaveBeenCalledWith(pingResult);
+  });
+
+  it('pings when no flags could be fetched', async () => {
+    settingsService.getFeatureFlags.and.resolveTo({});
+
+    await service.pingBeforeSpeedTest();
+
+    expect(indexedDBService.savePingResult).toHaveBeenCalledWith(pingResult);
+  });
+
   it('never throws, so the speed test still runs', async () => {
     indexedDBService.savePingResult.and.rejectWith(new Error('disk full'));
 
