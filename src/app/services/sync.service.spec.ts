@@ -30,7 +30,7 @@ describe('SyncService', () => {
   describe('syncPendingMeasurements', () => {
     let httpMock: HttpTestingController;
     let markSynced: jasmine.Spy;
-    const batch = () => httpMock.expectOne((r) => r.url.endsWith('measurements/multiple'));
+    const batch = () => httpMock.expectOne((r) => r.url.endsWith('measurements/batch'));
 
     beforeEach(() => {
       httpMock = TestBed.inject(HttpTestingController);
@@ -219,7 +219,8 @@ describe('SyncService', () => {
   describe('syncPingResults', () => {
     let httpMock: HttpTestingController;
     let markAsSynced: jasmine.Spy;
-    const pings = () => httpMock.expectOne((r) => r.url.includes('connectivity/'));
+    // Pings go to the v2 route, which takes the facility in the body.
+    const pings = () => httpMock.expectOne((r) => r.url.endsWith('connectivity'));
 
     beforeEach(() => {
       httpMock = TestBed.inject(HttpTestingController);

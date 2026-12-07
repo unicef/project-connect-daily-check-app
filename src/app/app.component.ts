@@ -6,7 +6,6 @@ import { StorageService } from '../app/services/storage.service';
 import { SettingsService } from './services/settings.service';
 import { SharedService } from './services/shared-service.service';
 import { HistoryService } from './services/history.service';
-import { parseSchoolInfo } from './utils/school-info.utils';
 import { ScheduleService } from './services/schedule.service';
 import { environment } from '../environments/environment'; // './esrc/environments/environment';
 import { PingResult, PingService } from './services/ping.service';
@@ -16,6 +15,8 @@ import { WhatsNewService } from './services/whats-new.service';
 import { WhatsNewModalComponent } from './components/whats-new-modal/whats-new-modal.component';
 import { LogoutModalComponent } from './components/logout-modal/logout-modal.component';
 import { HardwareIdService } from './services/hardware-id.service';
+import { IdentityService } from './services/identity.service';
+import { RegistrationService } from './services/registration.service';
 import { SchoolService } from './services/school.service';
 import { PosthogService } from './services/posthog.service';
 import { AnalyticsHeartbeatService } from './analytics/analytics-heartbeat.service';
@@ -40,6 +41,7 @@ export class AppComponent {
   toastDuration = 3000;
   showCopySuccess = false;
   school: any;
+  facilityLabelKey = 'facilityType.school';
   historyState: any;
   availableSettings: any;
   scheduleSemaphore: any;
@@ -74,6 +76,8 @@ export class AppComponent {
     private whatsNewService: WhatsNewService,
     private modalController: ModalController,
     private hardwareIdService: HardwareIdService,
+    private identityService: IdentityService,
+    private registrationService: RegistrationService,
     private router: Router,
     private schoolService: SchoolService,
     private posthogService: PosthogService,
@@ -86,6 +90,12 @@ export class AppComponent {
     } catch (error) {
       console.warn('PostHog init failed:', error);
     }
+    this.identityService
+      .reconcileOnLaunch()
+      .then(() => this.registrationService.reconcileRegistration())
+      .catch((error) => {
+        console.warn('Identity reconciliation failed:', error);
+      });
     this.filteredOptions = [];
     this.selectedLanguage =
       this.settingsService.get('applicationLanguage')?.code ??
@@ -111,8 +121,9 @@ export class AppComponent {
       'unknown-device';
     // Show the full device ID as requested
     this.device_id_short = this.device_id;
-    if (this.storage.get('schoolId')) {
-      this.school = parseSchoolInfo(this.storage.get('schoolInfo'));
+    this.facilityLabelKey = `facilityType.${this.identityService.getFacilityType()}`;
+    if (this.identityService.isRegistered()) {
+      this.school = this.identityService.getFacilityInfo();
     }
     this.sharedService.on(
       'settings:changed',
@@ -208,8 +219,8 @@ export class AppComponent {
   }
 
   openSecond() {
-    if (this.storage.get('schoolId')) {
-      this.school = parseSchoolInfo(this.storage.get('schoolInfo'));
+    if (this.identityService.isRegistered()) {
+      this.school = this.identityService.getFacilityInfo();
     }
     this.menu.enable(true, 'second');
     this.menu.open('second');
@@ -548,13 +559,49 @@ export class AppComponent {
       // Get hardware ID and giga ID before clearing storage
       const hardwareId = this.hardwareIdService.getHardwareId();
       const gigaId = this.storage.get('gigaId');
+      const registrationId = this.identityService.getRegistrationId();
 
       // The backend first. A registration still active there is found by
       // hardware ID at the next start and the app registers this PC again,
       // undoing the logout; so until the backend confirms, nothing local is
       // touched and the user can simply try again.
       let deactivation: Record<string, any>;
-      if (hardwareId && gigaId) {
+      if (registrationId) {
+        // v2 registrations (any facility type): by installation and
+        // registration id.
+        try {
+          await this.registrationService
+            .deactivate(this.identityService.getInstallationId(), registrationId)
+            .toPromise();
+          console.log('✅ v2 registration deactivated on backend');
+          deactivation = { backend_deactivated: true };
+        } catch (deactivateError) {
+          if (deactivateError?.status === 404) {
+            // The backend has no such registration: nothing for the next
+            // start to find, and refusing would leave no way to log out.
+            deactivation = {
+              backend_deactivated: false,
+              deactivate_error_code: 'nothing_active',
+            };
+          } else {
+            console.error(
+              '⚠️ Error deactivating v2 registration:',
+              deactivateError
+            );
+            this.posthogService.captureFailure(
+              AnalyticsEvent.LogoutFailed,
+              deactivateError,
+              { phase: 'deactivate' }
+            );
+            this.showToast(
+              this.translate.instant('logout.notLoggedOut'),
+              'danger',
+              8000
+            );
+            return;
+          }
+        }
+      } else if (hardwareId && gigaId) {
         console.log('Deactivating device:', { hardwareId, gigaId });
         try {
           const answer = await this.schoolService

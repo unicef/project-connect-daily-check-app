@@ -6,6 +6,7 @@ import { IndexedDBService } from './indexed-db.service';
 import { StorageService } from './storage.service';
 import { SettingsService } from './settings.service';
 import { SharedService } from './shared-service.service';
+import { IdentityService } from './identity.service';
 import SpeedTest from '@cloudflare/speedtest';
 import { APP_INSTANCE_ID_KEY } from './registration-context.service';
 
@@ -25,11 +26,19 @@ export interface PingResult {
   isConnected: boolean;
   /** Why it failed; null when it got a reply. */
   errorMessage: PingFailure | null;
-  browserId: string;
   app_local_uuid: string;
   latency?: number | null;
   /** This install (app instance): the link to its registration. */
   app_instance_id?: string | null;
+}
+
+/**
+ * Pings are on unless the flags turn them off. A flag set that leaves
+ * pingService out (as the v2 flags of a backend without it do, or an empty
+ * set when the flags can't be fetched) must not stop every ping.
+ */
+function pingsTurnedOff(featureFlags: any): boolean {
+  return featureFlags?.pingService === false;
 }
 
 @Injectable({
@@ -51,19 +60,17 @@ export class PingService {
     private indexedDBService: IndexedDBService,
     private settingsService: SettingsService,
     private storage: StorageService,
-    private sharedService: SharedService
+    private sharedService: SharedService,
+    private identityService: IdentityService
   ) {}
 
   /** One check. A ping that is stored goes through checkWithRetry(). */
   async checkConnectivity(): Promise<PingResult> {
     let failure: PingFailure | null = null;
     let latency: number | null = null;
-    let browserId;
     let uniqueId = uuidv4();
 
     try {
-      const deviceInfo = await this.getBrowserId();
-      browserId = deviceInfo.uuid;
       ({ failure, latency } = await this.checkFetchAPI());
     } catch (error) {
       // Only the code is stored: the text can name the user or a path.
@@ -79,17 +86,12 @@ export class PingService {
       timestamp: new Date(),
       isConnected: !failure,
       errorMessage: failure,
-      browserId,
       app_local_uuid: uniqueId,
       latency,
       app_instance_id: this.storage.get(APP_INSTANCE_ID_KEY) || null,
     };
   }
 
-  async getBrowserId() {
-    const browserId = this.storage.get('schoolUserId');
-    return { uuid: browserId };
-  }
 
   async performCheck(): Promise<PingResult | null> {
     if (!this.isWithinActiveHours()) {
@@ -109,11 +111,11 @@ export class PingService {
    */
   async pingBeforeSpeedTest(): Promise<void> {
     try {
-      if (!this.storage.get('schoolId')) {
+      if (!this.identityService.isRegistered()) {
         return;
       }
       const featureFlags = await this.settingsService.getFeatureFlags();
-      if (!featureFlags?.pingService) {
+      if (pingsTurnedOff(featureFlags)) {
         return;
       }
       if (await this.pingedInLast(this.SPEED_TEST_PING_GAP)) {
@@ -193,9 +195,9 @@ export class PingService {
       // Check feature flag on each interval
       const featureFlags = await this.settingsService.getFeatureFlags();
 
-      if (!this.storage.get('schoolId')) {
-        console.log('No schoolId found, skipping Ping service');
-      } else if (!featureFlags?.pingService) {
+      if (!this.identityService.isRegistered()) {
+        console.log('No registration found, skipping Ping service');
+      } else if (pingsTurnedOff(featureFlags)) {
         console.log('Ping service disabled by feature flags');
       } else {
         const result = await this.performCheck();
