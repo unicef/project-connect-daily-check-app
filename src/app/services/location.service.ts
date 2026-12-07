@@ -1,8 +1,13 @@
-import { Injectable } from '@angular/core';
+import { Inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { environment } from 'src/environments/environment';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
+import {
+  GIGA_APP_PLUGIN,
+  GigaAppPluginType,
+  NativeForegroundLocation,
+} from '../android/giga-app-android-plugin';
 import {
   catchError,
   defer,
@@ -15,6 +20,16 @@ import {
   tap,
 } from 'rxjs';
 
+/** Android location permission state: foreground precision plus background access. */
+export interface LocationPermissionStatus {
+  foreground: NativeForegroundLocation;
+  background: boolean;
+}
+
+/** Returned whenever the status cannot be read (not Android, plugin missing, call failed). */
+const DENIED_LOCATION_PERMISSION_STATUS: Readonly<LocationPermissionStatus> =
+  Object.freeze({ foreground: 'denied', background: false });
+
 @Injectable({
   providedIn: 'root',
 })
@@ -24,8 +39,145 @@ export class LocationService {
   // This key is getting used for Mobile app
   private readonly STORAGE_KEY_IS_LOCATION_PERMISSION_ASKED =
     'isLocationPermissionAsked';
+  /** Set when the user leaves the disclosure without granting location. */
+  private readonly STORAGE_KEY_LOCATION_DISCLOSURE_DECLINED =
+    'locationDisclosureDeclined';
 
-  constructor(private http: HttpClient) {}
+  /** The background request must never run twice at the same time. */
+  private backgroundRequestInFlight: Promise<LocationPermissionStatus> | null =
+    null;
+
+  constructor(
+    private http: HttpClient,
+    @Inject(GIGA_APP_PLUGIN) private gigaAppPlugin: GigaAppPluginType,
+  ) {}
+
+  /**
+   * Android only. Reads the foreground precision and background grant from the
+   * native layer without prompting. Returns denied/false on any other platform,
+   * when the plugin is missing, or when the call fails. Never throws.
+   */
+  async getAndroidLocationPermissionStatus(): Promise<LocationPermissionStatus> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return { ...DENIED_LOCATION_PERMISSION_STATUS };
+    }
+
+    try {
+      return this.normalizeLocationPermissionStatus(
+        await this.gigaAppPlugin.getLocationPermissionStatus(),
+      );
+    } catch (err) {
+      console.warn('[Location] getLocationPermissionStatus failed:', err);
+      return { ...DENIED_LOCATION_PERMISSION_STATUS };
+    }
+  }
+
+  /**
+   * Android only. Requests ONLY the background location permission and resolves
+   * with the fresh status. A rejection from the native side is treated as "not
+   * granted": the current status is read instead. Never throws. Concurrent calls
+   * share one request. A no-op returning denied/false on other platforms.
+   */
+  requestBackgroundLocationAndroid(): Promise<LocationPermissionStatus> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return Promise.resolve({ ...DENIED_LOCATION_PERMISSION_STATUS });
+    }
+
+    if (!this.backgroundRequestInFlight) {
+      this.backgroundRequestInFlight = this.runBackgroundLocationRequest().finally(
+        () => {
+          this.backgroundRequestInFlight = null;
+        },
+      );
+    }
+
+    return this.backgroundRequestInFlight;
+  }
+
+  /**
+   * Android only. The device's localized "Allow all the time" text from the
+   * app's location settings page (API 30+). Returns null on any other platform,
+   * below API 30, when the text is blank, when the plugin is missing, or when
+   * the call fails. Never prompts and never throws.
+   */
+  async getBackgroundLocationOptionLabelAndroid(): Promise<string | null> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return null;
+    }
+
+    try {
+      const result = await this.gigaAppPlugin.getBackgroundLocationOptionLabel();
+      const label = result?.label;
+
+      return typeof label === 'string' && label.trim().length > 0
+        ? label.trim()
+        : null;
+    } catch (err) {
+      console.warn('[Location] getBackgroundLocationOptionLabel failed:', err);
+      return null;
+    }
+  }
+
+  /**
+   * Android only. Tells the native side the location permission flow is running
+   * (or finished) so the onboarding battery prompt waits. Never throws.
+   */
+  async setLocationFlowActive(active: boolean): Promise<void> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return;
+    }
+
+    try {
+      await this.gigaAppPlugin.setLocationFlowActive({ active });
+    } catch (err) {
+      console.warn('[Location] setLocationFlowActive failed:', err);
+    }
+  }
+
+  /**
+   * Android only. Shows the native background-location explainer dialog.
+   * Resolves when the user dismisses it (or immediately if it cannot be shown).
+   * A no-op on any other platform, when the plugin method is missing, or when
+   * the call fails. Never throws.
+   */
+  async showBackgroundLocationExplainerAndroid(options: {
+    title: string;
+    message: string;
+    button: string;
+  }): Promise<void> {
+    if (Capacitor.getPlatform() !== 'android') {
+      return;
+    }
+
+    try {
+      await this.gigaAppPlugin.showBackgroundLocationExplainer(options);
+    } catch (err) {
+      console.warn('[Location] showBackgroundLocationExplainer failed:', err);
+    }
+  }
+
+  private async runBackgroundLocationRequest(): Promise<LocationPermissionStatus> {
+    try {
+      return this.normalizeLocationPermissionStatus(
+        await this.gigaAppPlugin.requestBackgroundLocation(),
+      );
+    } catch (err) {
+      console.warn('[Location] requestBackgroundLocation failed:', err);
+      return this.getAndroidLocationPermissionStatus();
+    }
+  }
+
+  /** Never trust the native payload shape: anything unexpected counts as denied/false. */
+  private normalizeLocationPermissionStatus(
+    raw: Partial<LocationPermissionStatus> | null | undefined,
+  ): LocationPermissionStatus {
+    const foreground =
+      raw?.foreground === 'precise' || raw?.foreground === 'approximate'
+        ? raw.foreground
+        : 'denied';
+
+    return { foreground, background: raw?.background === true };
+  }
 
   async getWifiAccessPoints(): Promise<
     { macAddress: string; signalStrength: number }[]
@@ -83,6 +235,34 @@ export class LocationService {
     }
   }
 
+  /** Remember a disclosure Not now so the measurements page can show it. */
+  setLocationDisclosureDeclined(declined: boolean): void {
+    try {
+      if (declined) {
+        localStorage.setItem(
+          this.STORAGE_KEY_LOCATION_DISCLOSURE_DECLINED,
+          'YES',
+        );
+        return;
+      }
+      localStorage.removeItem(this.STORAGE_KEY_LOCATION_DISCLOSURE_DECLINED);
+    } catch (err) {
+      console.warn('[Location] disclosure decline save failed:', err);
+    }
+  }
+
+  wasLocationDisclosureDeclined(): boolean {
+    try {
+      return (
+        localStorage.getItem(this.STORAGE_KEY_LOCATION_DISCLOSURE_DECLINED) ===
+        'YES'
+      );
+    } catch (err) {
+      console.warn('[Location] disclosure decline read failed:', err);
+      return false;
+    }
+  }
+
   /** Save geolocation in localStorage */
   saveGeolocation(geo: any | null) {
     try {
@@ -125,25 +305,16 @@ export class LocationService {
     }
   }
 
+  /**
+   * Reads the current position only when location is already granted.
+   * Does not request permission: the disclosure screen is the only place that asks.
+   * A missing grant fails the stream, and the caller keeps the cached location.
+   */
   private getNativeCurrentLocation(): Observable<any | null> {
     return defer(() =>
       from(Geolocation.checkPermissions()).pipe(
         switchMap((permission) => {
-          const hasLocationPermission = permission.location === 'granted';
-
-          if (hasLocationPermission) {
-            return of(true);
-          }
-
-          return from(Geolocation.requestPermissions()).pipe(
-            map(
-              (requestedPermission) =>
-                requestedPermission.location === 'granted',
-            ),
-          );
-        }),
-        switchMap((permissionGranted) => {
-          if (!permissionGranted) {
+          if (permission.location !== 'granted') {
             throw new Error('Location permission was not granted');
           }
 

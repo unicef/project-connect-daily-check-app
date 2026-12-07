@@ -1,4 +1,4 @@
-import { Component, OnInit, ViewChild } from '@angular/core';
+import { Component, ViewChild } from '@angular/core';
 import { LoadingService } from '../../services/loading.service';
 import { Router } from '@angular/router';
 import { SettingsService } from 'src/app/services/settings.service';
@@ -7,9 +7,6 @@ import { environment } from 'src/environments/environment';
 import { IonAccordionGroup, IonSlides } from '@ionic/angular';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
-import { Geolocation } from '@capacitor/geolocation';
-import { LocationService } from 'src/app/services/location.service';
-import { GigaAppPlugin } from 'src/app/android/giga-app-android-plugin';
 
 @Component({
   selector: 'app-register-school-page',
@@ -17,7 +14,7 @@ import { GigaAppPlugin } from 'src/app/android/giga-app-android-plugin';
   styleUrls: ['./register-school-page.component.scss'],
   standalone: false,
 })
-export class RegisterSchoolPageComponent implements OnInit {
+export class RegisterSchoolPageComponent {
   @ViewChild(IonAccordionGroup, { static: true })
   accordionGroup: IonAccordionGroup;
 
@@ -48,56 +45,18 @@ export class RegisterSchoolPageComponent implements OnInit {
   targetUrl = '_blank';
   isNative: boolean;
 
-  private _isPrivacyChecked = false;
-
-  get isPrivacyChecked(): boolean {
-    return this._isPrivacyChecked;
-  }
-
-  set isPrivacyChecked(value: boolean) {
-    this._isPrivacyChecked = value;
-
-    if (value) {
-      this.handlePrivacyChecked();
-    }
-  }
+  /** Consent checkbox. Location is not requested here; Android asks on the disclosure screen. */
+  isPrivacyChecked = false;
 
   constructor(
     public loading: LoadingService,
     private readonly router: Router,
     private settingsService: SettingsService,
     private translate: TranslateService,
-    private locationService: LocationService,
   ) {
     const appLang = this.settingsService.get('applicationLanguage');
     this.translate.use(appLang.code);
     this.isNative = Capacitor.getPlatform() === 'android';
-  }
-
-  ngOnInit() {}
-
-  private async handlePrivacyChecked() {
-    if (!(Capacitor.getPlatform() === 'android')) return;
-
-    try {
-      const permissionStatus = await Geolocation.checkPermissions();
-      this.locationService.setLocationPermissionAskedStatus(true);
-
-      if (
-        permissionStatus.location === 'prompt' ||
-        permissionStatus.location === 'prompt-with-rationale'
-      ) {
-        await Geolocation.requestPermissions();
-      }
-    } catch (error) {
-      console.error('Location permission check/request failed', error);
-    }
-
-    try {
-      await GigaAppPlugin.requestOnboardingBatteryPrompt();
-    } catch (error) {
-      console.error('Onboarding battery prompt failed', error);
-    }
   }
 
   swipeNext() {
@@ -113,6 +72,13 @@ export class RegisterSchoolPageComponent implements OnInit {
   }
 
   moveToStartTest() {
+    // Android sees the location disclosure before any system prompt.
+    // Other platforms keep going straight to country search.
+    if (Capacitor.getPlatform() === 'android') {
+      this.router.navigate(['/location-disclosure']);
+      return;
+    }
+
     const translatedText = this.translate.instant('searchCountry.check');
 
     const loadingMsg =

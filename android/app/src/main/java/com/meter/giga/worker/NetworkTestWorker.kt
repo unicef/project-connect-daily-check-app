@@ -20,6 +20,8 @@ import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -55,6 +57,7 @@ import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.tasks.await as awaitTask
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ndt7client.Callbacks
@@ -93,7 +96,6 @@ class NetworkTestWorker(
 
   override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
     fusedLocationClient = LocationServices.getFusedLocationProviderClient(context)
-    getLocation()
 
     val networkChecker = NetworkCheckerImpl(context)
     val scheduleType = inputData.getString(SCHEDULE_TYPE) ?: SCHEDULE_TYPE_DAILY
@@ -158,6 +160,11 @@ class NetworkTestWorker(
       val isRunningOnChromebook = GigaUtil.isRunningOnChromebook(context)
 
       GigaAppPlugin.sendSpeedTestStarted()
+
+      // Only after the skip, offline and already-running checks above: the wait for a fix
+      // (up to ~10 s) must not delay those paths. Inside the try so a stop by the system
+      // resets the running flag like any other stop.
+      getLocation(requireBackgroundPermission = isBackground)
 
       val callbacks = GoClientCallbacks(networkMonitor).also { activeCallbacks = it }
       // Ndt7client.run blocks until the test ends. Running it on its own thread
@@ -460,27 +467,98 @@ class NetworkTestWorker(
     return ForegroundInfo(NOTIFICATION_ID, notification)
   }
 
-  private fun getLocation() {
-    if (ActivityCompat.checkSelfPermission(
-        context,
-        Manifest.permission.ACCESS_FINE_LOCATION
-      ) != PackageManager.PERMISSION_GRANTED
+  /**
+   * Sets [currentLocation] before the payload is built: a fresh fix if one arrives within
+   * [LOCATION_FIX_TIMEOUT_MS], else the last known fix, else null. Daily and startup runs
+   * happen with the app closed, so on API 29+ they also need ACCESS_BACKGROUND_LOCATION
+   * ([requireBackgroundPermission]). Manual and first tests start from the visible app, where
+   * the foreground grant is enough, so they keep getting a location without it. Logs say why
+   * there is no location and never include coordinates.
+   */
+  private suspend fun getLocation(requireBackgroundPermission: Boolean) {
+    currentLocation = null
+
+    if (!isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+      AppLogger.d("LOCATION", "No location: precise location permission not granted")
+      return
+    }
+    if (requireBackgroundPermission &&
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+      !isPermissionGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
     ) {
-      AppLogger.d("LOCATION", "No Permissions in Worker")
+      AppLogger.d("LOCATION", "No location: background location permission not granted")
       return
     }
 
-    fusedLocationClient.lastLocation
-      .addOnSuccessListener { location: Location? ->
-        location?.let {
-          currentLocation = it
-          AppLogger.d(
-            "LOCATION",
-            "Worker Lat: ${it.latitude} Lng: ${it.longitude}"
-          )
-        }
+    val fresh = fetchFreshLocation()
+    if (fresh != null) {
+      currentLocation = fresh
+      AppLogger.d("LOCATION", "Location: fresh fix")
+      return
+    }
+
+    val lastKnown = fetchLastKnownLocation()
+    when {
+      lastKnown == null -> AppLogger.d("LOCATION", "No location: no fix available")
+      !isRecentEnough(lastKnown) ->
+        AppLogger.d("LOCATION", "No location: last known fix is older than 10 minutes")
+      else -> {
+        currentLocation = lastKnown
+        AppLogger.d("LOCATION", "Location: using last known fix")
       }
+    }
   }
+
+  /**
+   * True when [location] is at most [LAST_LOCATION_MAX_AGE_MS] old.
+   *
+   * The age comes from the boot-relative clock (`elapsedRealtimeNanos`), which a user cannot
+   * change. That clock restarts at reboot, so a fix cached before a reboot can look fresh or
+   * have a negative age. The wall-clock `time` is checked as well to catch that case. A fix
+   * must pass both; a wrong wall clock only costs us the fallback location, never lets a
+   * stale one through.
+   */
+  private fun isRecentEnough(location: Location): Boolean {
+    val elapsedAgeMs =
+      (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
+    if (elapsedAgeMs !in 0..LAST_LOCATION_MAX_AGE_MS) return false
+    if (location.time <= 0L) return true
+    val wallAgeMs = System.currentTimeMillis() - location.time
+    return wallAgeMs in -CLOCK_SKEW_TOLERANCE_MS..LAST_LOCATION_MAX_AGE_MS
+  }
+
+  private fun isPermissionGranted(permission: String): Boolean =
+    ActivityCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+  private suspend fun fetchFreshLocation(): Location? {
+    val cancellation = CancellationTokenSource()
+    return try {
+      withTimeoutOrNull(LOCATION_FIX_TIMEOUT_MS) {
+        fusedLocationClient
+          .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cancellation.token)
+          .awaitTask()
+      }.also { if (it == null) AppLogger.d("LOCATION", "Fresh fix timed out or was empty") }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      AppLogger.d("LOCATION", "Fresh fix failed: ${e.javaClass.simpleName}")
+      null
+    } finally {
+      cancellation.cancel()
+    }
+  }
+
+  private suspend fun fetchLastKnownLocation(): Location? =
+    try {
+      withTimeoutOrNull(LAST_LOCATION_TIMEOUT_MS) {
+        fusedLocationClient.lastLocation.awaitTask()
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      AppLogger.d("LOCATION", "Last known location failed: ${e.javaClass.simpleName}")
+      null
+    }
 
   private suspend fun publishAndUpload(
     scheduleType: String,
@@ -812,5 +890,13 @@ class NetworkTestWorker(
   private companion object {
     // Backstop for the Go client's own 2-minute limit on the whole test.
     const val TEST_TIMEOUT_MS = 150_000L
+
+    // How long a test waits for a fresh location fix, and for the last-known fallback.
+    const val LOCATION_FIX_TIMEOUT_MS = 8_000L
+    const val LAST_LOCATION_TIMEOUT_MS = 2_000L
+
+    // Oldest last-known fix still attached to a test, and wall-clock skew we tolerate.
+    const val LAST_LOCATION_MAX_AGE_MS = 10 * 60_000L
+    const val CLOCK_SKEW_TOLERANCE_MS = 60_000L
   }
 }
