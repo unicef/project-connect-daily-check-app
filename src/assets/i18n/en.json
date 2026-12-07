@@ -11,6 +11,25 @@
     "explainerContinue": "Continue",
     "reminder": "You can change this later in Settings. Giga Meter will remind you on the home page."
   },
+  "locationDisclosure": {
+    "title": "Giga Meter uses your location",
+    "collectTitle": "What we collect",
+    "collectBody": "Your device's precise <strong>location</strong> (GPS), when you register and with each speed test, <strong>even when the app is closed or not in use</strong>.",
+    "useTitle": "How we use it",
+    "useBody": "To check that each test was taken at your school, and to show your last location on the Data page.",
+    "sharedTitle": "What's shared",
+    "sharedBody": "Your device's GPS location is sent only to UNICEF's Giga servers and is not published. Speed test results are published as open data with your school's name and location.",
+    "footer": "You can change this anytime in your device settings.",
+    "continue": "Continue",
+    "notNow": "Not now",
+    "oneMoreStepTitle": "One more step",
+    "oneMoreStepBody": "In Settings, select {{label}}, then come back to Giga Meter.",
+    "keepPrecise": "Keep \"Use precise location\" turned on.",
+    "openSettings": "Open settings",
+    "previewTitle": "Location permission",
+    "previewWhileUsing": "Allow only while using the app",
+    "previewDontAllow": "Don't allow"
+  },
   "andText": "and by M-Lab under the",
   "app": {
     "about": "<ion-icon name=\"information-circle-outline\"></ion-icon>About {{appName}}",

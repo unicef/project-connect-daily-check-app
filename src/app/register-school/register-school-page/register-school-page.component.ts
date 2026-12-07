@@ -1,24 +1,12 @@
-import { Component, Inject, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { Component, ViewChild } from '@angular/core';
 import { LoadingService } from '../../services/loading.service';
 import { Router } from '@angular/router';
 import { SettingsService } from 'src/app/services/settings.service';
 import { TranslateService } from '@ngx-translate/core';
 import { environment } from 'src/environments/environment';
-import { IonAccordionGroup, IonSlides, ToastController } from '@ionic/angular';
+import { IonAccordionGroup, IonSlides } from '@ionic/angular';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
-import { Geolocation } from '@capacitor/geolocation';
-import { LocationService } from 'src/app/services/location.service';
-import {
-  GIGA_APP_PLUGIN,
-  GigaAppPluginType,
-} from 'src/app/android/giga-app-android-plugin';
-
-/** English fallback for the system's "Allow all the time" text; the native label normally replaces it. */
-const DEFAULT_BACKGROUND_OPTION_LABEL = 'Allow all the time';
-
-/** How long the "change this later" reminder stays on screen. */
-const BACKGROUND_REMINDER_TOAST_MS = 5000;
 
 @Component({
   selector: 'app-register-school-page',
@@ -26,7 +14,7 @@ const BACKGROUND_REMINDER_TOAST_MS = 5000;
   styleUrls: ['./register-school-page.component.scss'],
   standalone: false,
 })
-export class RegisterSchoolPageComponent implements OnInit, OnDestroy {
+export class RegisterSchoolPageComponent {
   @ViewChild(IonAccordionGroup, { static: true })
   accordionGroup: IonAccordionGroup;
 
@@ -57,202 +45,18 @@ export class RegisterSchoolPageComponent implements OnInit, OnDestroy {
   targetUrl = '_blank';
   isNative: boolean;
 
-  private _isPrivacyChecked = false;
-
-  /** Seam for specs: the Capacitor plugin Proxy cannot be spied on. */
-  private readonly geolocation: Pick<
-    typeof Geolocation,
-    'checkPermissions' | 'requestPermissions'
-  > = Geolocation;
-
-  /** Set while the Android location permission flow runs; stops duplicate runs when the checkbox is toggled. */
-  private locationFlowInFlight: Promise<void> | null = null;
-
-  /** The background step opens a system dialog or the settings page, so it runs once per screen visit. */
-  private backgroundLocationRequested = false;
-
-  /** Set on destroy so the permission flow never presents an explainer or toast on a gone page. */
-  private destroyed = false;
-
-  get isPrivacyChecked(): boolean {
-    return this._isPrivacyChecked;
-  }
-
-  set isPrivacyChecked(value: boolean) {
-    this._isPrivacyChecked = value;
-
-    if (value) {
-      this.handlePrivacyChecked();
-    }
-  }
+  /** Consent checkbox. Location is not requested here; Android asks on the disclosure screen. */
+  isPrivacyChecked = false;
 
   constructor(
     public loading: LoadingService,
     private readonly router: Router,
     private settingsService: SettingsService,
     private translate: TranslateService,
-    private locationService: LocationService,
-    @Inject(GIGA_APP_PLUGIN) private gigaAppPlugin: GigaAppPluginType,
-    private toastController: ToastController,
   ) {
     const appLang = this.settingsService.get('applicationLanguage');
     this.translate.use(appLang.code);
     this.isNative = Capacitor.getPlatform() === 'android';
-  }
-
-  ngOnInit() {}
-
-  ngOnDestroy() {
-    this.destroyed = true;
-  }
-
-  /** Android only; never rejects. Toggling the checkbox while a run is in flight reuses that run. */
-  private handlePrivacyChecked(): Promise<void> {
-    if (Capacitor.getPlatform() !== 'android') {
-      return Promise.resolve();
-    }
-
-    if (!this.locationFlowInFlight) {
-      this.locationFlowInFlight = this.runLocationPermissionFlow().finally(
-        () => {
-          this.locationFlowInFlight = null;
-        },
-      );
-    }
-
-    return this.locationFlowInFlight;
-  }
-
-  /**
-   * Foreground request, then the background step, then the onboarding battery
-   * prompt. Every failure or denial is swallowed so registration can continue.
-   */
-  private async runLocationPermissionFlow(): Promise<void> {
-    // Set before the foreground dialog opens so native onResume does not show
-    // the battery prompt between the two permission steps.
-    await this.locationService.setLocationFlowActive(true);
-
-    try {
-      try {
-        const permissionStatus = await this.geolocation.checkPermissions();
-        this.locationService.setLocationPermissionAskedStatus(true);
-
-        if (
-          permissionStatus.location === 'prompt' ||
-          permissionStatus.location === 'prompt-with-rationale'
-        ) {
-          await this.geolocation.requestPermissions();
-        }
-      } catch (error) {
-        console.error('Location permission check/request failed', error);
-      }
-
-      await this.requestBackgroundLocationIfNeeded();
-    } finally {
-      await this.locationService.setLocationFlowActive(false);
-    }
-
-    try {
-      await this.gigaAppPlugin.requestOnboardingBatteryPrompt();
-    } catch (error) {
-      console.error('Onboarding battery prompt failed', error);
-    }
-  }
-
-  private async requestBackgroundLocationIfNeeded(): Promise<void> {
-    if (this.backgroundLocationRequested) {
-      return;
-    }
-
-    try {
-      const status =
-        await this.locationService.getAndroidLocationPermissionStatus();
-
-      if (status.foreground === 'denied' || status.background) {
-        return;
-      }
-
-      this.backgroundLocationRequested = true;
-
-      // Settings-page flow (API 30+) only: the native label is null on API 29
-      // and below, where a real system dialog appears instead.
-      const optionLabel =
-        await this.locationService.getBackgroundLocationOptionLabelAndroid();
-
-      if (optionLabel !== null && optionLabel !== undefined) {
-        await this.showBackgroundExplainer(
-          optionLabel,
-          status.foreground === 'approximate',
-        );
-      }
-
-      // Restart the native expiry before the longer background step; the
-      // explainer can stay open for a while.
-      await this.locationService.setLocationFlowActive(true);
-      const result = await this.locationService.requestBackgroundLocationAndroid();
-
-      if (!result?.background) {
-        await this.showBackgroundReminder();
-      }
-    } catch (error) {
-      console.error('Background location request failed', error);
-    }
-  }
-
-  /**
-   * Android only. Native one-button dialog telling the user what to pick on the
-   * system location page. Resolves after it is dismissed. Never rejects: if it
-   * cannot be shown, the flow continues straight to the request.
-   */
-  private async showBackgroundExplainer(
-    optionLabel: string | null,
-    approximateOnly: boolean,
-  ): Promise<void> {
-    if (Capacitor.getPlatform() !== 'android' || this.destroyed) {
-      return;
-    }
-
-    try {
-      const label = optionLabel || DEFAULT_BACKGROUND_OPTION_LABEL;
-      let message: string = this.translate.instant(
-        'locationPermission.explainerMessage',
-        { label },
-      );
-
-      if (approximateOnly) {
-        message += `\n\n${this.translate.instant('locationPermission.explainerApproximate')}`;
-      }
-
-      await this.locationService.showBackgroundLocationExplainerAndroid({
-        title: this.translate.instant('locationPermission.explainerTitle'),
-        message,
-        button: this.translate.instant('locationPermission.explainerContinue'),
-      });
-    } catch (error) {
-      console.error('Background location explainer failed', error);
-    }
-  }
-
-  /**
-   * Android only. Brief toast after the user returned without granting
-   * "Allow all the time". Never rejects; registration continues either way.
-   */
-  private async showBackgroundReminder(): Promise<void> {
-    if (Capacitor.getPlatform() !== 'android' || this.destroyed) {
-      return;
-    }
-
-    try {
-      const toast = await this.toastController.create({
-        message: this.translate.instant('locationPermission.reminder'),
-        duration: BACKGROUND_REMINDER_TOAST_MS,
-        position: 'bottom',
-      });
-
-      await toast.present();
-    } catch (error) {
-      console.error('Background location reminder failed', error);
-    }
   }
 
   swipeNext() {
@@ -268,6 +72,13 @@ export class RegisterSchoolPageComponent implements OnInit, OnDestroy {
   }
 
   moveToStartTest() {
+    // Android sees the location disclosure before any system prompt.
+    // Other platforms keep going straight to country search.
+    if (Capacitor.getPlatform() === 'android') {
+      this.router.navigate(['/location-disclosure']);
+      return;
+    }
+
     const translatedText = this.translate.instant('searchCountry.check');
 
     const loadingMsg =

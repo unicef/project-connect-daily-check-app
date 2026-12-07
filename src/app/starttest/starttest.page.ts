@@ -48,7 +48,8 @@ export type LocationBannerMessageKey =
   | 'locationPermission.denied'
   | 'locationPermission.servicesOff'
   | 'locationPermission.approximate'
-  | 'locationPermission.backgroundMissing';
+  | 'locationPermission.backgroundMissing'
+  | 'locationPermission.reminder';
 
 @Component({
   selector: 'app-starttest',
@@ -502,27 +503,13 @@ export class StarttestPage implements OnInit, OnDestroy {
     this.locationServicesDisabled = key === 'locationPermission.servicesOff';
     this.showLocationPermissionMessage = true;
     this.locationPermissionMessageKey = key;
-    this.ref.markForCheck();
-  }
-
-  private setPermissionDeniedMessage() {
-    console.log(
-      'GIGA METER getLocationPermissionAskedStatus',
-      `${this.locationService.getLocationPermissionAskedStatus()}`,
-    );
-    console.log(
-      'GIGA METER showRegistrationBanner',
-      `${this.showRegistrationBanner}`,
-    );
-
-    if (this.locationService.getLocationPermissionAskedStatus()) {
-      this.showLocationBanner('locationPermission.denied');
+    if (this.isDestroyed) {
+      return;
     }
-  }
-
-  private setLocationServiceDisabledMessage() {
-    if (this.locationService.getLocationPermissionAskedStatus()) {
-      this.showLocationBanner('locationPermission.servicesOff');
+    try {
+      this.ref.detectChanges();
+    } catch {
+      this.ref.markForCheck();
     }
   }
 
@@ -552,101 +539,61 @@ export class StarttestPage implements OnInit, OnDestroy {
     return status.background ? null : 'locationPermission.backgroundMissing';
   }
 
-  /**
-   * Android only. Applies the detailed native status (precision and background)
-   * to the banner. Only called once the permission is known to have been asked.
-   * The result is dropped when a newer check has started in the meantime.
-   */
-  private async applyDetailedLocationStatus(seq: number): Promise<void> {
-    const status =
-      await this.locationService.getAndroidLocationPermissionStatus();
-    if (this.isDestroyed || seq !== this.locationCheckSeq) {
-      return;
-    }
-
-    const key = this.getLocationBannerKey(status);
-    if (key) {
-      this.showLocationBanner(key);
-    } else {
-      this.clearLocationPermissionState();
-    }
-  }
-
   async checkLocationPermissionOnInit() {
     if (!(Capacitor.getPlatform() === 'android')) {
       this.clearLocationPermissionState();
       return;
     }
 
+    // Show the Not now reminder before the native read returns. The page is
+    // kept alive by Ionic, so this also covers coming back from registration.
+    if (
+      this.locationService.wasLocationDisclosureDeclined() &&
+      !this.showLocationPermissionMessage
+    ) {
+      this.showLocationBanner('locationPermission.denied');
+    }
+
     const seq = ++this.locationCheckSeq;
 
     try {
-      const status = await this.geolocation.checkPermissions();
-      if (seq !== this.locationCheckSeq) {
+      // Native status covers precise, approximate, and background. This page
+      // never raises the system dialog; the disclosure screen is the only place
+      // that asks.
+      const detailed =
+        await this.locationService.getAndroidLocationPermissionStatus();
+      if (this.isDestroyed || seq !== this.locationCheckSeq) {
         return;
       }
 
-      if (this.locationService.getLocationPermissionAskedStatus()) {
-        if (
-          status.location === 'denied' ||
-          status.location === 'prompt-with-rationale' ||
-          status.location === 'prompt'
-        ) {
-          // Capacitor reports `location` for the fine permission, so an
-          // approximate-only grant can look denied here; the native status tells
-          // them apart.
-          const detailed =
-            await this.locationService.getAndroidLocationPermissionStatus();
-          if (seq !== this.locationCheckSeq) {
-            return;
-          }
-          if (detailed.foreground === 'approximate') {
-            this.showLocationBanner('locationPermission.approximate');
-          } else {
-            this.setPermissionDeniedMessage();
-          }
-          return;
-        } else if (status.location === 'granted') {
-          this.locationService.setLocationPermissionAskedStatus(true);
-          await this.applyDetailedLocationStatus(seq);
-          return;
-        }
-      } else {
-        if (status.location === 'granted') {
-          this.locationService.setLocationPermissionAskedStatus(true);
-          await this.applyDetailedLocationStatus(seq);
-          return;
-        } else if (
-          status.location === 'prompt' ||
-          status.location === 'prompt-with-rationale'
-        ) {
-          const requestStatus = await this.geolocation.requestPermissions();
-          this.locationService.setLocationPermissionAskedStatus(true);
-          if (seq !== this.locationCheckSeq) {
-            return;
-          }
-
-          if (requestStatus.location === 'granted') {
-            await this.applyDetailedLocationStatus(seq);
-          } else {
-            this.setPermissionDeniedMessage();
-          }
-          return;
-        } else if (status.location === 'denied') {
-          this.setPermissionDeniedMessage();
-        } else {
-          console.log('GIGA METER clearLocationPermissionState 1', `None`);
-        }
+      const key = this.getLocationBannerKey(detailed);
+      if (key) {
+        this.showLocationBanner(key);
+        return;
       }
+
+      if (this.locationService.wasLocationDisclosureDeclined()) {
+        this.showLocationBanner('locationPermission.reminder');
+        return;
+      }
+
+      this.locationService.setLocationPermissionAskedStatus(true);
+      this.clearLocationPermissionState();
     } catch (error: any) {
       console.error('Location permission check failed', error);
-      if (seq === this.locationCheckSeq) {
-        this.setLocationServiceDisabledMessage();
+      if (!this.isDestroyed && seq === this.locationCheckSeq) {
+        this.showLocationBanner(
+          this.locationService.wasLocationDisclosureDeclined()
+            ? 'locationPermission.denied'
+            : 'locationPermission.servicesOff',
+        );
       }
     }
   }
 
   async openAppSettings() {
+    // Returning from Settings with location fully allowed clears the reminder.
+    this.locationService.setLocationDisclosureDeclined(false);
     try {
       await NativeSettings.open({
         optionAndroid: AndroidSettings.ApplicationDetails,
@@ -756,6 +703,7 @@ export class StarttestPage implements OnInit, OnDestroy {
     // Refresh the latest measurement data in case it was updated while away
     this.loadLatestMeasurement();
     this.loadLatestPingResult();
+    this.checkLocationPermissionOnInit();
   }
 
   private resetErrorStateIfNeeded() {

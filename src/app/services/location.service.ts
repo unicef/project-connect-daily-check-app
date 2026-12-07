@@ -39,6 +39,9 @@ export class LocationService {
   // This key is getting used for Mobile app
   private readonly STORAGE_KEY_IS_LOCATION_PERMISSION_ASKED =
     'isLocationPermissionAsked';
+  /** Set when the user leaves the disclosure without granting location. */
+  private readonly STORAGE_KEY_LOCATION_DISCLOSURE_DECLINED =
+    'locationDisclosureDeclined';
 
   /** The background request must never run twice at the same time. */
   private backgroundRequestInFlight: Promise<LocationPermissionStatus> | null =
@@ -232,6 +235,34 @@ export class LocationService {
     }
   }
 
+  /** Remember a disclosure Not now so the measurements page can show it. */
+  setLocationDisclosureDeclined(declined: boolean): void {
+    try {
+      if (declined) {
+        localStorage.setItem(
+          this.STORAGE_KEY_LOCATION_DISCLOSURE_DECLINED,
+          'YES',
+        );
+        return;
+      }
+      localStorage.removeItem(this.STORAGE_KEY_LOCATION_DISCLOSURE_DECLINED);
+    } catch (err) {
+      console.warn('[Location] disclosure decline save failed:', err);
+    }
+  }
+
+  wasLocationDisclosureDeclined(): boolean {
+    try {
+      return (
+        localStorage.getItem(this.STORAGE_KEY_LOCATION_DISCLOSURE_DECLINED) ===
+        'YES'
+      );
+    } catch (err) {
+      console.warn('[Location] disclosure decline read failed:', err);
+      return false;
+    }
+  }
+
   /** Save geolocation in localStorage */
   saveGeolocation(geo: any | null) {
     try {
@@ -274,25 +305,16 @@ export class LocationService {
     }
   }
 
+  /**
+   * Reads the current position only when location is already granted.
+   * Does not request permission: the disclosure screen is the only place that asks.
+   * A missing grant fails the stream, and the caller keeps the cached location.
+   */
   private getNativeCurrentLocation(): Observable<any | null> {
     return defer(() =>
       from(Geolocation.checkPermissions()).pipe(
         switchMap((permission) => {
-          const hasLocationPermission = permission.location === 'granted';
-
-          if (hasLocationPermission) {
-            return of(true);
-          }
-
-          return from(Geolocation.requestPermissions()).pipe(
-            map(
-              (requestedPermission) =>
-                requestedPermission.location === 'granted',
-            ),
-          );
-        }),
-        switchMap((permissionGranted) => {
-          if (!permissionGranted) {
+          if (permission.location !== 'granted') {
             throw new Error('Location permission was not granted');
           }
 

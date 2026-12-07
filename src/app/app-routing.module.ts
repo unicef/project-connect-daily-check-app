@@ -19,6 +19,10 @@ const routes: Routes = [
     loadChildren: () => import('./register-school/register-school.module').then( m => m.RegisterSchoolModule)
   },
   {
+    path: 'location-disclosure',
+    loadChildren: () => import('./location-disclosure/location-disclosure.module').then(m => m.LocationDisclosurePageModule)
+  },
+  {
     path: 'schooldetails/:schoolId/:selectedCountry/:detectedCountry/:selectedCountryName',
     loadChildren: () => import('./schooldetails/schooldetails.module').then( m => m.SchooldetailsPageModule)
   },
