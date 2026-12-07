@@ -277,7 +277,10 @@ public class MainActivity extends BridgeActivity {
     if (status == BatteryStatus.UNRESTRICTED
       || !prefs.getSchoolId().isEmpty()
       || prefs.getBatteryPromptCount() > 0
-      || (!locationRequestFinished && !isLocationPermissionDecided())) {
+      || (!locationRequestFinished
+      && (GigaAppPlugin.isLocationFlowActive()
+      || GigaAppPlugin.isBackgroundLocationRequestPending()
+      || !isLocationPermissionDecided()))) {
       return;
     }
     BatteryOptimizationHelper.INSTANCE.recordPrompt(prefs, status, "onboarding");

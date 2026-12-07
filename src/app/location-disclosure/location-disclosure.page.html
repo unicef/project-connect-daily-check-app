@@ -1,0 +1,147 @@
+<app-pcdc-header></app-pcdc-header>
+
+<ion-content class="disclosure-content">
+  <div class="disclosure" data-testid="location-disclosure-page">
+    <div class="hero" aria-hidden="true">
+      <svg class="hero-pin" viewBox="0 0 88 104" width="88" height="104">
+        <ellipse cx="44" cy="96" rx="26" ry="6" fill="#C9F3E2"/>
+        <path fill="#3DCF9A" d="M44 6c-16.6 0-30 13.2-30 29.6C14 56.2 44 86 44 86s30-29.8 30-50.4C74 19.2 60.6 6 44 6z"/>
+        <circle cx="44" cy="34" r="11" fill="#F4FBFA"/>
+      </svg>
+    </div>
+
+    <h1 class="title" data-testid="location-disclosure-title">
+      {{ 'locationDisclosure.title' | translate }}
+    </h1>
+
+    <ul class="points">
+      <li class="point">
+        <span class="point-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18">
+            <path fill="currentColor" d="M12 2.2c-3.6 0-6.5 2.9-6.5 6.4 0 4.7 6.5 11.2 6.5 11.2s6.5-6.5 6.5-11.2c0-3.5-2.9-6.4-6.5-6.4zm0 8.7a2.3 2.3 0 1 1 0-4.6 2.3 2.3 0 0 1 0 4.6z"/>
+          </svg>
+        </span>
+        <div>
+          <h2>{{ 'locationDisclosure.collectTitle' | translate }}</h2>
+          <p data-testid="location-disclosure-collect" [innerHTML]="'locationDisclosure.collectBody' | translate"></p>
+        </div>
+      </li>
+
+      <li class="point">
+        <span class="point-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18">
+            <path fill="currentColor" d="M12 3.2 3.5 10.2V20h6.2v-5.2h4.6V20h6.2v-9.8L12 3.2z"/>
+          </svg>
+        </span>
+        <div>
+          <h2>{{ 'locationDisclosure.useTitle' | translate }}</h2>
+          <p>{{ 'locationDisclosure.useBody' | translate }}</p>
+        </div>
+      </li>
+
+      <li class="point">
+        <span class="point-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18">
+            <path fill="currentColor" d="M12 2.4 4.2 5.2v6.3c0 4.6 3.3 8.9 7.8 10.1 4.5-1.2 7.8-5.5 7.8-10.1V5.2L12 2.4zm-1.1 13.2-3.2-3.2 1.3-1.3 1.9 1.9 4-4 1.3 1.3-5.3 5.3z"/>
+          </svg>
+        </span>
+        <div>
+          <h2>{{ 'locationDisclosure.sharedTitle' | translate }}</h2>
+          <p>{{ 'locationDisclosure.sharedBody' | translate }}</p>
+        </div>
+      </li>
+    </ul>
+
+    <p class="footnote">{{ 'locationDisclosure.footer' | translate }}</p>
+    <button
+      type="button"
+      class="policy-link"
+      data-testid="location-disclosure-policy"
+      (click)="openPrivacyPolicy()"
+    >
+      {{ 'privacyPolicy' | translate }}
+    </button>
+  </div>
+</ion-content>
+
+<div class="actions">
+  <button
+    type="button"
+    class="primary"
+    data-testid="location-disclosure-continue"
+    (click)="continue()"
+    [disabled]="busy"
+  >
+    {{ 'locationDisclosure.continue' | translate }}
+  </button>
+  <button
+    type="button"
+    class="text-button"
+    data-testid="location-disclosure-not-now"
+    (click)="notNow()"
+    [disabled]="busy"
+  >
+    {{ 'locationDisclosure.notNow' | translate }}
+  </button>
+</div>
+
+<div
+  class="sheet-overlay"
+  *ngIf="oneMoreStepOpen"
+  data-testid="location-disclosure-sheet"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="one-more-step-title"
+>
+  <div class="sheet">
+    <div class="handle" aria-hidden="true"></div>
+    <h2 id="one-more-step-title" class="sheet-title">
+      {{ 'locationDisclosure.oneMoreStepTitle' | translate }}
+    </h2>
+    <p class="sheet-body">
+      {{ oneMoreStepBefore }}<strong>{{ optionLabel }}</strong>{{ oneMoreStepAfter }}
+    </p>
+    <p class="sheet-precise" *ngIf="approximateOnly">
+      {{ 'locationDisclosure.keepPrecise' | translate }}
+    </p>
+
+    <div class="preview" aria-hidden="true">
+      <div class="preview-heading">
+        <svg viewBox="0 0 24 24" width="14" height="14">
+          <path fill="currentColor" d="M15.4 4.6 8 12l7.4 7.4-1.4 1.4L5.2 12 14 3.2z"/>
+        </svg>
+        <span>{{ 'locationDisclosure.previewTitle' | translate }}</span>
+      </div>
+      <div class="preview-option selected">
+        <span class="radio on"></span>
+        <span>{{ optionLabel }}</span>
+      </div>
+      <div class="preview-option">
+        <span class="radio"></span>
+        <span>{{ 'locationDisclosure.previewWhileUsing' | translate }}</span>
+      </div>
+      <div class="preview-option">
+        <span class="radio"></span>
+        <span>{{ 'locationDisclosure.previewDontAllow' | translate }}</span>
+      </div>
+    </div>
+
+    <button
+      #openSettingsButton
+      type="button"
+      class="primary"
+      data-testid="location-disclosure-open-settings"
+      (click)="openSettings()"
+    >
+      {{ 'locationDisclosure.openSettings' | translate }}
+    </button>
+    <button
+      type="button"
+      class="text-button"
+      data-testid="location-disclosure-sheet-not-now"
+      (click)="dismissOneMoreStep()"
+    >
+      {{ 'locationDisclosure.notNow' | translate }}
+    </button>
+  </div>
+</div>
