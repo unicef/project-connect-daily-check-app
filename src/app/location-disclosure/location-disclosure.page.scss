@@ -1,5 +1,5 @@
 :host {
-  --disclosure-bg: #f5f7f8;
+  --disclosure-bg: #fff;
   --disclosure-ink: #1a1d1f;
   --disclosure-body: #3e444c;
   --disclosure-muted: #6a7078;
@@ -113,7 +113,7 @@
   left: 0;
   z-index: 2;
   padding: 8px 20px calc(12px + env(safe-area-inset-bottom));
-  background: linear-gradient(to bottom, rgba(245, 247, 248, 0), var(--disclosure-bg) 28%);
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), var(--disclosure-bg) 28%);
 }
 
 .primary,
@@ -196,7 +196,8 @@
 }
 
 .preview {
-  margin: 0 0 20px;
+  width: min(100%, 260px);
+  margin: 0 auto 20px;
   padding: 12px 12px 8px;
   border-radius: 16px;
   background: #f1f3f4;
