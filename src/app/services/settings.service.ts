@@ -3,9 +3,16 @@ import { StorageService } from '../services/storage.service';
 import { SharedService } from '../services/shared-service.service';
 import { environment } from 'src/environments/environment';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { map } from 'rxjs/operators';
+import { map, timeout } from 'rxjs/operators';
 
 const SIX_HOURS = 1000 * 60 * 60 * 6;
+// How long a flag refresh waits for the backend before it keeps the saved
+// flags. The ping before every speed test asks for them, so a request that
+// never gets an answer would hold up the test.
+export const FEATURE_FLAGS_TIMEOUT_MS = 10 * 1000;
+
+// Same for the protocol config: a speed test reads it before it starts.
+export const PROTOCOL_CONFIG_TIMEOUT_MS = 10 * 1000;
 
 /** LocalStorage key for resolved protocol configuration cache */
 export const PROTOCOL_CONFIG_STORAGE_KEY = 'protocolConfig';
@@ -319,7 +326,10 @@ export class SettingsService {
             'Content-type': 'application/json',
           }),
         })
-        .pipe(map((response) => response.body))
+        .pipe(
+          timeout(PROTOCOL_CONFIG_TIMEOUT_MS),
+          map((response) => response.body)
+        )
         .toPromise()) as ProtocolConfigApiBody | null | undefined;
 
       if (
@@ -452,7 +462,10 @@ export class SettingsService {
             'Content-type': 'application/json',
           }),
         })
-        .pipe(map((response: any) => response.body))
+        .pipe(
+          timeout(FEATURE_FLAGS_TIMEOUT_MS),
+          map((response: any) => response.body)
+        )
         .toPromise();
       if (!newFlags || newFlags.data.length === 0) {
         return featureFlags;

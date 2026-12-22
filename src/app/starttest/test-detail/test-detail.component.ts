@@ -1,5 +1,8 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Subscription } from 'rxjs';
+import { filter } from 'rxjs/operators';
 import { CountryService } from 'src/app/services/country.service';
+import { parseSchoolInfo } from 'src/app/utils/school-info.utils';
 import { HistoryService } from 'src/app/services/history.service';
 import { StorageService } from 'src/app/services/storage.service';
 import { Router, NavigationEnd } from '@angular/router';
@@ -12,6 +15,7 @@ import {
   parseMeasurementRows,
   sortMeasurementRows,
 } from 'src/app/services/measurement.utils';
+import { SharedService } from 'src/app/services/shared-service.service';
 
 @Component({
   selector: 'app-test-detail',
@@ -19,7 +23,7 @@ import {
   styleUrls: ['./test-detail.component.scss'],
   standalone: false,
 })
-export class TestDetailComponent implements OnInit {
+export class TestDetailComponent implements OnInit, OnDestroy {
   schoolId: string;
   school: any;
   historicalData: any;
@@ -28,29 +32,41 @@ export class TestDetailComponent implements OnInit {
   selectedCountry: any;
   sortKey: MeasurementSortKey = 'timestamp';
   sortDirection: SortDirection = 'desc';
-
+  private historySub: Subscription;
   constructor(
     private storage: StorageService,
     private historyService: HistoryService,
     private countryService: CountryService,
     private router: Router,
     private locationService: LocationService,
-    private settingsService: SettingsService
+    private settingsService: SettingsService,
+    private sharedService: SharedService
   ) {
     this.router.events.subscribe((event) => {
       if (event instanceof NavigationEnd) {
         this.loadData();
       }
     });
+    // The offline sync marks rows Synced while this screen may be open; without
+    // this the table kept showing "Not Synced" until the user navigated away.
+    this.historySub = this.sharedService.events
+      .pipe(filter(({ name }) => name === 'history:measurement:change'))
+      .subscribe(() => this.loadData());
     this.locationDetail = this.locationService.getSavedGeolocation();
+  }
+
+  ngOnDestroy() {
+    this.historySub?.unsubscribe();
   }
 
   ngOnInit() {
     if (this.storage.get('schoolId')) {
-      this.school = JSON.parse(this.storage.get('schoolInfo'));
+      this.school = parseSchoolInfo(this.storage.get('schoolInfo'));
+    }
+    if (this.school?.country) {
       this.countryService.getPcdcCountryByCode(this.school.country).subscribe(
         (response) => {
-          this.selectedCountry = response[0].name;
+          this.selectedCountry = response?.[0]?.name;
         },
         (err) => {
           console.log('ERROR: ' + err);

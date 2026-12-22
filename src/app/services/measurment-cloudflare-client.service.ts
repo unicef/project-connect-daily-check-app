@@ -46,7 +46,7 @@ export class CloudflareMeasurementService  {
     private storageService: StorageService
   ) {}
 
-  // -- Contrato de la interfaz --
+  // -- Interface contract --
   measurementStatus = new Subject<any>();
   downloadComplete$ = new Subject<any>();
   uploadComplete$ = new Subject<any>();
@@ -55,7 +55,7 @@ export class CloudflareMeasurementService  {
   progress = 0;
   resultData = { testStatus: {}, passedResults: {} };
 
-  // -- Internos --
+  // -- Internals --
   private st?: InstanceType<typeof SpeedTest>;
   private measurementRecord?: MeasurementRecord;
   private startedDownload = false;
@@ -82,7 +82,13 @@ export class CloudflareMeasurementService  {
         resolve(outcome);
       };
 
-      void this.startSpeedTest(notes, settle);
+      this.startSpeedTest(notes, settle).catch((error) =>
+        settle({
+          provider: 'cloudflare',
+          status: 'failure',
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
     });
   }
 
@@ -90,7 +96,7 @@ export class CloudflareMeasurementService  {
     notes: string,
     settle: (outcome: MeasurementRunOutcome) => void
   ): Promise<void> {
-    // 1) Obtener/crear registro base
+    // 1) Get or create the base record
     this.measurementRecord = await this.createMeasurementRecord(notes);
 
     // TODO:Change to feature flag
@@ -102,10 +108,10 @@ export class CloudflareMeasurementService  {
       userCfg = {};
     }
 
-    // 2) Construir mediciones escaladas (si aplica)
+    // 2) Build scaled measurements (if any)
     const measurements = this.buildScaledMeasurements(userCfg.scale);
 
-    // 3) Instancia del SpeedTest
+    // 3) SpeedTest instance
     const cfg: CloudflareConfig = {
       ...userCfg,
       measureDownloadLoadedLatency:
@@ -133,7 +139,7 @@ export class CloudflareMeasurementService  {
 
 
 
-    // 4) Inicio
+    // 4) Start
     // this.broadcast('onstart', { running: true, progress: 0, notes });
     // ADDED FOR DEV SPINNER SUPPORT
     // Reset visual state at start
@@ -145,9 +151,9 @@ export class CloudflareMeasurementService  {
       secondLabel: this.isDev ? 'DOWNLOAD' : null,
     });
 
-   // 5) Eventos
+   // 5) Events
 this.st.onResultsChange = (info: { type?: string }) => {
-  // ⬅️ CAMBIO 1: type ahora es opcional y se normaliza una sola vez
+  // type is optional and normalized once
   const type = info?.type;
 
   if (type === 'download') {
@@ -170,7 +176,7 @@ this.st.onResultsChange = (info: { type?: string }) => {
   if (this.measurementRecord) {
     this.measurementRecord.results = resultsObject;
 
-    // CAMBIO 2: uso de `type` normalizado (misma lógica, más segura)
+    // Uses the normalized `type`
     const downloadSpeed =
       type === 'download'
         ? Number(resultsObject?.bandwidth?.download)
@@ -190,10 +196,10 @@ this.st.onResultsChange = (info: { type?: string }) => {
     }
   }
 
-  // console.log se mantiene (útil para debug Cloudflare)
+  // Kept on purpose: useful when debugging Cloudflare
   console.log(info);
 
-  // CAMBIO 3: se usa `type` ya normalizado
+  // Uses the normalized `type`
   const intervalType =
     type === 'download'
       ? 'cf_interval_download'
@@ -203,7 +209,7 @@ this.st.onResultsChange = (info: { type?: string }) => {
 
   // ADDED FOR DEV SPINNER SUPPORT
   // Map Cloudflare type -> UI label
-  // CAMBIO: UI tolerante a eventos sin tipo
+  // The UI tolerates events without a type
   // Tolerant mapping for Cloudflare DEV (localhost may not emit type)
   // DEV fallback: if Cloudflare does not emit type,
   // keep a stable visual stage once it starts
@@ -221,8 +227,8 @@ this.st.onResultsChange = (info: { type?: string }) => {
     passedResults: resultsObject,
   });
 
-  // Emisiones específicas
-  // CAMBIO 5: se usa `type` (mismo comportamiento, menos riesgo)
+  // Per-direction events
+  // Uses the normalized `type`
   if (type === 'download' && this.startedDownload && !this.finishedDownload) {
     this.downloadStarted$.next({ started: true });
   }
@@ -244,7 +250,7 @@ this.st.onResultsChange = (info: { type?: string }) => {
           this.measurementRecord.results = resultsObject;
         }
 
-        // Completar emisiones por dirección si faltan
+        // Emit any per-direction completion still missing
         if (this.startedDownload && !this.finishedDownload) {
           this.finishedDownload = true;
           this.downloadComplete$.next(resultsObject?.bandwidth?.download ?? {});
@@ -293,10 +299,10 @@ this.st.onResultsChange = (info: { type?: string }) => {
 
   // ----------------- Helpers -----------------
 
-  /** Construye el objeto results EXACTO al formato solicitado */
+  /** Builds the results object in the exact format the backend expects */
   private buildResultsObject(results: any): CloudflareMeasurementResults {
-    // Importante: usamos los getters que pediste. Si alguno no existe en la versión,
-    // hacemos fallback a undefined para no romper el shape.
+    // Some getters may be missing in the installed SDK version;
+    // fall back to undefined so the object keeps its shape.
     const safe = <T>(fn: () => T) => {
       try {
         return fn();
@@ -361,7 +367,7 @@ this.st.onResultsChange = (info: { type?: string }) => {
    }
  }
 
-  /** Progreso suave en función del tipo reportado */
+  /** Smooth progress based on the reported type */
   private bumpProgress(type?: string) {
     const add =
       type === 'latency'
@@ -377,9 +383,9 @@ this.st.onResultsChange = (info: { type?: string }) => {
     this.progress = Math.min(0.98, (this.progress || 0) + add);
   }
 
-  /** Construye una lista de mediciones escaladas a partir de ScaleOptions */
+  /** Builds a list of scaled measurements from ScaleOptions */
   private buildScaledMeasurements(scale?: ScaleOptions) {
-    if (!scale) return undefined; // que el SDK use sus defaults
+    if (!scale) return undefined; // let the SDK use its defaults
     const bytesScale = scale.bytesScale ?? 1;
     const countScale = scale.countScale ?? 1;
     const packetLossScale = scale.packetLossScale ?? 1;

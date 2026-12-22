@@ -40,30 +40,6 @@ export class CircularProgressBarComponent {
     private translate: TranslateService
   ) {}
 
-  // "Try again" wrapped into lines that fit inside the circle in every language.
-  // Honors explicit \n in the translation, then word-wraps long segments.
-  get tryAgainLines(): string[] {
-    const text: string = this.translate.instant('startTest.tryAgain') || '';
-    const maxCharsPerLine = 11;
-    const lines: string[] = [];
-
-    for (const segment of text.trim().split('\n')) {
-      let currentLine = '';
-      for (const word of segment.trim().split(/\s+/)) {
-        const candidate = (currentLine + ' ' + word).trim();
-        if (candidate.length <= maxCharsPerLine) {
-          currentLine = candidate;
-        } else {
-          if (currentLine) lines.push(currentLine);
-          currentLine = word;
-        }
-      }
-      if (currentLine) lines.push(currentLine);
-    }
-
-    return lines.slice(0, 3);
-  }
-
   private _onSecondLabelChange(label: string | null) {
     if (label === 'DOWNLOAD' || label === 'UPLOAD') {
       if (this.hideTimeout) {
@@ -72,7 +48,7 @@ export class CircularProgressBarComponent {
       }
       this.ngZone.run(() => {
         this.isSpinnerVisible = true;
-        this.cd.markForCheck(); // fuerza Angular a actualizar el template
+        this.cd.markForCheck(); // make Angular update the template
       });
       return;
     }
@@ -128,29 +104,46 @@ export class CircularProgressBarComponent {
   // Method to split status message into lines for better display
   getStatusMessageLines(): string[] {
     if (!this.statusMessage) return [];
+    // Limit to maximum 2 lines to fit in circle
+    return this.splitIntoLines(this.statusMessage, 12).slice(0, 2);
+  }
 
-    // Split long messages into multiple lines
-    const maxCharsPerLine = 12; // Adjust based on circle size
-    const words = this.statusMessage.split(' ');
+  /**
+   * "Try again" label, wrapped so long translations stay inside the circle.
+   * A single line keeps the original size; two lines use a smaller font.
+   */
+  getTryAgainLines(): string[] {
+    const label = this.translate.instant('startTest.tryAgain') as string;
+    return this.splitIntoLines(label, 12);
+  }
+
+  getTryAgainFontSize(): number {
+    return this.getTryAgainLines().length > 1 ? 10 : 12;
+  }
+
+  // Greedy word wrap; a line break in the text always starts a new line.
+  private splitIntoLines(text: string, maxCharsPerLine: number): string[] {
     const lines: string[] = [];
-    let currentLine = '';
 
-    for (const word of words) {
-      if ((currentLine + ' ' + word).trim().length <= maxCharsPerLine) {
-        currentLine = (currentLine + ' ' + word).trim();
-      } else {
-        if (currentLine) {
-          lines.push(currentLine);
+    for (const paragraph of text.split('\n')) {
+      const words = paragraph.split(/\s+/).filter((w) => w);
+      let currentLine = '';
+
+      for (const word of words) {
+        if ((currentLine + ' ' + word).trim().length <= maxCharsPerLine) {
+          currentLine = (currentLine + ' ' + word).trim();
+        } else {
+          if (currentLine) {
+            lines.push(currentLine);
+          }
+          currentLine = word;
         }
-        currentLine = word;
+      }
+
+      if (currentLine) {
+        lines.push(currentLine);
       }
     }
-
-    if (currentLine) {
-      lines.push(currentLine);
-    }
-
-    // Limit to maximum 2 lines to fit in circle
-    return lines.slice(0, 2);
+    return lines;
   }
 }

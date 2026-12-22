@@ -1,6 +1,6 @@
 {
   "name": "unicef-pdca",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "productName": "Giga Meter",
   "description": "Giga Meter",
   "author": {
@@ -15,7 +15,7 @@
   "scripts": {
     "app:dist": "electron-builder",
     "postinstall": "electron-builder install-app-deps",
-    "build": "tsc && electron-rebuild",
+    "build": "node scripts/generate-build-mode.js && tsc && electron-rebuild",
     "electron:start-live": "node ./live-runner.js",
     "electron:start": "npm run build && electron --inspect=5858 ./",
     "electron:pack": "npm run build && electron-builder build --dir -c ./electron-builder.config.json",
@@ -35,7 +35,7 @@
     "electron-updater": "~4.3.9",
     "electron-window-state": "^5.0.3",
     "fs-extra": "^10.0.1",
-    "systeminformation": "^5.27.8"
+    "systeminformation": "^5.32.0"
   },
   "devDependencies": {
     "electron": "^29.4.6",

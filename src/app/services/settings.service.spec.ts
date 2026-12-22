@@ -1,9 +1,11 @@
-import { TestBed } from '@angular/core/testing';
+import { TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
 import {
   HttpClientTestingModule,
   HttpTestingController,
 } from '@angular/common/http/testing';
 import {
+  FEATURE_FLAGS_TIMEOUT_MS,
+  PROTOCOL_CONFIG_TIMEOUT_MS,
   SettingsService,
   PROTOCOL_CONFIG_STORAGE_KEY,
 } from './settings.service';
@@ -165,4 +167,42 @@ describe('SettingsService', () => {
     await service.invalidateProtocolConfigCache();
     expect(store[PROTOCOL_CONFIG_STORAGE_KEY]).toBeUndefined();
   });
+
+  it('getProtocolConfig falls back to the default when the backend never answers', fakeAsync(() => {
+    let config: any;
+    service.getProtocolConfig().then((result) => (config = result));
+    const req = httpMock.expectOne((r) =>
+      r.url.includes('protocol-config/resolve')
+    );
+
+    tick(PROTOCOL_CONFIG_TIMEOUT_MS);
+    flushMicrotasks();
+
+    expect(req.cancelled).toBeTrue();
+    expect(config.measurementProviders).toEqual(['mlab']);
+  }));
+
+  it('keeps the saved flags when the refresh gets no answer', fakeAsync(() => {
+    // Older than the 6 hours they are kept for, so they are refreshed.
+    const saved = { pingService: true, updateDate: Date.now() - 7 * 60 * 60 * 1000 };
+    spyOn(service['storageSerivce'], 'get').and.callFake((key: string) => {
+      if (key === 'gigaId') return 'giga-1';
+      if (key === 'featureFlags') return JSON.stringify(saved);
+      return null;
+    });
+    spyOn(console, 'log');
+
+    let flags: any;
+    service.getFeatureFlags().then((result) => (flags = result));
+    flushMicrotasks();
+    const refresh = httpMock.expectOne((r) =>
+      r.url.endsWith('schools/features_flags/giga-1')
+    );
+
+    tick(FEATURE_FLAGS_TIMEOUT_MS);
+    flushMicrotasks();
+
+    expect(refresh.cancelled).toBeTrue();
+    expect(flags).toEqual(saved);
+  }));
 });

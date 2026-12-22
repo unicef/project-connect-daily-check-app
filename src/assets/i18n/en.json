@@ -59,6 +59,7 @@
   "home": {
     "andText": "and by M-Lab under the",
     "checkboxText": "By registering and using GigaMeter, I agree to the collection, processing and publication of my measurement and other supporting data by Giga under the",
+    "checkingRegistration": "Checking if this computer is already registered...",
     "learn-more": "LEARN MORE ABOUT {{appName}}",
     "learnMore": "Learn more about Giga Meter",
     "licenseLink": "Open Database License (ODBL)",
@@ -101,6 +102,34 @@
     "tip3": "Connected only to the school internet",
     "title1": "You're about to register your school",
     "title2": "To ensure a good registration process make sure the computers are:"
+  },
+  "registrationError": {
+    "countryCheckFailed": "We couldn't check if {{appName}} is available in this country. Check your internet connection.",
+    "network": {
+      "message": "We couldn't reach {{appName}}. Check that this computer is connected to the internet and try again.",
+      "title": "No internet connection"
+    },
+    "notRegister": {
+      "message": "This computer's registration was removed from {{appName}}. Please register your school again.",
+      "title": "Your school is no longer registered"
+    },
+    "registerAgain": "Register again",
+    "registrationFailed": {
+      "message": "Something went wrong while registering your school. Please try again.",
+      "title": "We couldn't register this computer"
+    },
+    "server": {
+      "message": "{{appName}} is having trouble right now. Please try again in a few minutes.",
+      "title": "Something went wrong on our side"
+    },
+    "timeout": {
+      "message": "{{appName}} took too long to respond. Check your internet connection and try again.",
+      "title": "The connection is too slow"
+    },
+    "unknown": {
+      "message": "Please try again.",
+      "title": "Something went wrong"
+    }
   },
   "resultSchool": "RESULTS FOR SCHOOL ID",
   "saveEmail": {
@@ -166,6 +195,7 @@
     "congratulations": "Congratulations - you are all done!",
     "date": "Date",
     "discoveringServers": "Finding servers...",
+    "preparingTest": "Preparing test...",
     "download": "DOWNLOAD",
     "downloadLowerCase": "Download",
     "home": "Home",
@@ -215,6 +245,15 @@
     "headline": "Headline"
   },
   "releaseNotes": {
+    "2.0.4": {
+      "title": "More reliable speed tests and Tajik language support",
+      "date": "Monday, 30th November 2026",
+      "items": [
+        "Get more reliable speed tests and Ping checks",
+        "Register your school more easily",
+        "Use the app in Tajik, with improved Uzbek translations"
+      ]
+    },
     "2.0.3": {
       "title": "Track geolocation along with measurements",
       "date": "Friday, 24th April 2026",
@@ -239,6 +278,7 @@
     "confirmText": "Please type <strong class=\"school-id-highlight\">{{ schoolId }}</strong> to confirm the school ID for unregistration.",
     "placeholder": "Enter school ID",
     "errorMessage": "School ID does not match. Please try again.",
+    "notLoggedOut": "You have not been logged out: logging out needs an internet connection. Check your connection and try again.",
     "logoutButton": "Logout",
     "cancelButton": "Cancel"
   },

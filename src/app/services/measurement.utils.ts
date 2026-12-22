@@ -4,6 +4,7 @@ import {
   MeasurementRecord,
 } from './measurement.types';
 import { getRecordProtocolLabel } from './protocol-display.util';
+import { averageLatencyMs } from '../utils/ndt-results.utils';
 
 export type NormalizedProvider = MeasurementProviderId;
 
@@ -265,17 +266,8 @@ function extractMlabMetrics(
     c2s?.LastClientMeasurement as { MeanClientMbps?: number } | undefined
   )?.MeanClientMbps;
 
-  const s2cRtt = (
-    s2c?.LastServerMeasurement as { BBRInfo?: { MinRTT?: number } } | undefined
-  )?.BBRInfo?.MinRTT;
-  const c2sRtt = (
-    c2s?.LastServerMeasurement as { BBRInfo?: { MinRTT?: number } } | undefined
-  )?.BBRInfo?.MinRTT;
-
-  let latency: number | undefined;
-  if (s2cRtt != null && c2sRtt != null) {
-    latency = (s2cRtt + c2sRtt) / 2000;
-  }
+  // Undefined when no leg got a server measurement before the timeout.
+  const latency = averageLatencyMs(results) ?? undefined;
 
   const packetLoss = extractNdtPacketLoss(results);
 
@@ -327,7 +319,8 @@ function extractNdtPacketLoss(results: Record<string, unknown>): string | undefi
 export interface ParsedMeasurementRow extends MeasurementRecord {
   download: number;
   upload: number;
-  latency: number;
+  /** Undefined when the test has no latency; shown as an empty cell. */
+  latency: number | undefined;
   protocolLabel: string;
   testServer: string;
   networkOperator: string;
@@ -352,7 +345,7 @@ export function parseMeasurementRows(
       ...measurement,
       download: metrics.download ?? 0,
       upload: metrics.upload ?? 0,
-      latency: metrics.latency ?? 0,
+      latency: metrics.latency,
       protocolLabel: meta.protocolLabel,
       testServer: meta.testServer,
       networkOperator: meta.networkOperator,

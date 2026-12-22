@@ -30,7 +30,7 @@
       </div>
     </foreignObject>
 
-    <!-- ⭐ BARRA VERDE QUE TAPA EL SPINNER (PROGRESO REAL) -->
+    <!-- Green bar drawn over the spinner (real progress) -->
     <circle
       class="circle-progress"
       stroke-width="4"
@@ -128,17 +128,18 @@
     <text
       *ngIf="error"
       x="51"
-      [attr.y]="tryAgainLines.length === 1 ? 46 : 41"
-      [attr.font-size]="tryAgainLines.length === 1 ? 12 : 10"
+      [attr.y]="46 - (getTryAgainLines().length - 1) * 6"
+      [attr.font-size]="getTryAgainFontSize()"
       text-anchor="middle"
       alignment-baseline="top"
       [attr.font-weight]="400"
       [ngClass]="getTextClass()"
     >
       <tspan
-        *ngFor="let line of tryAgainLines; let i = index"
+        *ngFor="let line of getTryAgainLines(); let i = index"
         x="51"
-        [attr.dy]="i === 0 ? 0 : 11"
+        [attr.dy]="i === 0 ? 0 : 12"
+        alignment-baseline="top"
       >
         {{ line }}
       </tspan>
@@ -146,17 +147,18 @@
     <text
       *ngIf="completed"
       x="50"
-      [attr.y]="tryAgainLines.length === 1 ? 50 : 45"
-      [attr.font-size]="tryAgainLines.length === 1 ? 12 : 10"
+      [attr.y]="50 - (getTryAgainLines().length - 1) * 6"
+      [attr.font-size]="getTryAgainFontSize()"
       text-anchor="middle"
       alignment-baseline="middle"
       [attr.font-weight]="400"
       [ngClass]="getTextClass()"
     >
       <tspan
-        *ngFor="let line of tryAgainLines; let i = index"
+        *ngFor="let line of getTryAgainLines(); let i = index"
         x="50"
-        [attr.dy]="i === 0 ? 0 : 11"
+        [attr.dy]="i === 0 ? 0 : 12"
+        alignment-baseline="middle"
       >
         {{ line }}
       </tspan>

@@ -11,6 +11,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { AlertController } from '@ionic/angular';
 import { SchoolService } from '../services/school.service';
 import { LoadingService } from '../services/loading.service';
+import { parseSchoolInfo } from '../utils/school-info.utils';
 import { MenuController } from '@ionic/angular';
 import { NetworkService } from '../services/network.service';
 import {
@@ -59,7 +60,7 @@ import { mlabInformation, accessInformation, serverInformation } from '../models
 import { FirstTestSuccessModalComponent } from '../components/first-test-success-modal/first-test-success-modal.component';
 import { ConfettiService } from '../services/confetti.service';
 import { IndexedDBService } from '../services/indexed-db.service';
-import { PingService } from '../services/ping.service';
+import { averageLatencyMs } from '../utils/ndt-results.utils';
 
 @Component({
   selector: 'app-starttest',
@@ -198,6 +199,7 @@ export class StarttestPage implements OnInit, OnDestroy {
         break;
     }
   };
+  private pingSavedSub!: Subscription;
 
   downloadTimer: any;
   uploadTimer: any;
@@ -230,11 +232,10 @@ export class StarttestPage implements OnInit, OnDestroy {
     private storage: StorageService,
     private countryService: CountryService,
     private confettiService: ConfettiService,
-    private indexedDBService: IndexedDBService,
-    private pingService: PingService
+    private indexedDBService: IndexedDBService
   ) {
     if (this.storage.get('schoolId')) {
-      this.school = JSON.parse(this.storage.get('schoolInfo'));
+      this.school = parseSchoolInfo(this.storage.get('schoolInfo'));
     }
     this.onlineStatus = navigator.onLine;
     this.route.params.subscribe((params) => {
@@ -562,6 +563,15 @@ export class StarttestPage implements OnInit, OnDestroy {
       'measurement:orchestration',
       this.handleOrchestrationStage
     );
+    // Pings are stored while the window sits in the tray, and showing it
+    // doesn't enter this page again.
+    this.pingSavedSub = this.sharedService.events.subscribe(
+      ({ name }: { name: string }) => {
+        if (name === 'ping:saved') {
+          this.loadLatestPingResult();
+        }
+      }
+    );
   }
 
   /**
@@ -794,11 +804,13 @@ export class StarttestPage implements OnInit, OnDestroy {
   getStatusMessage(): string | null {
     // Show status message only during loading states (not during download/upload)
     if (this.currentState && !this.downloadStarted && !this.uploadStarted) {
-      // Don't show status message for "Starting" or "Completed" states
-      if (
-        this.currentState !== 'Starting' &&
-        this.currentState !== 'Completed'
-      ) {
+      // "Starting" covers the ping and the device/network reads that run
+      // before ndt7 reports anything, which take several seconds on a cold
+      // start. Without a message the circle sits empty and looks frozen.
+      if (this.currentState === 'Starting') {
+        return this.translate.instant('startTest.preparingTest');
+      }
+      if (this.currentState !== 'Completed') {
         return this.currentState;
       }
     }
@@ -810,7 +822,11 @@ export class StarttestPage implements OnInit, OnDestroy {
   }
 
   async startMeasurement(notes: string = 'manual') {
-    if (this.measurementSequenceActive) {
+    // A stuck sequence doesn't count, so the button works again after it.
+    if (
+      this.measurementSequenceActive &&
+      this.measurementOrchestrationService.isRunning
+    ) {
       return;
     }
 
@@ -1260,19 +1276,13 @@ export class StarttestPage implements OnInit, OnDestroy {
         const downloadRate =
           data.passedResults[
             'NDTResult.S2C'
-          ].LastClientMeasurement.MeanClientMbps?.toFixed(2);
+          ]?.LastClientMeasurement?.MeanClientMbps?.toFixed(2);
         const uploadRate =
           data.passedResults[
             'NDTResult.C2S'
-          ].LastClientMeasurement.MeanClientMbps?.toFixed(2);
-        const latencyValue = (
-          (data.passedResults['NDTResult.S2C'].LastServerMeasurement.BBRInfo
-            .MinRTT +
-            data.passedResults['NDTResult.C2S'].LastServerMeasurement.BBRInfo
-              .MinRTT) /
-          2 /
-          1000
-        ).toFixed(0);
+          ]?.LastClientMeasurement?.MeanClientMbps?.toFixed(2);
+        // Undefined when no leg got a server measurement before the timeout.
+        const latencyValue = averageLatencyMs(data.passedResults)?.toFixed(0);
 
         this.currentState = 'Completed';
         this.currentRate = downloadRate;
@@ -1414,26 +1424,7 @@ export class StarttestPage implements OnInit, OnDestroy {
         );
       }
 
-      // Run ping test first, then start the NDT test
-      try {
-        console.log('Running ping test before first NDT test...');
-        const pingResult = await this.pingService.performCheck();
-
-        if (pingResult) {
-          console.log('Ping test completed successfully:', pingResult);
-          // Save the ping result
-          await this.indexedDBService.savePingResult(pingResult);
-          // Update the ping display
-          await this.loadLatestPingResult();
-        } else {
-          console.log('Ping test skipped (outside active hours or failed)');
-        }
-      } catch (error) {
-        console.error('Error during ping test:', error);
-        // Continue with NDT test even if ping fails
-      }
-
-      // Start the NDT test
+      // Runs the configured tests (they ping first, like every test)
       this.startMeasurement('first');
     } else {
       console.log('Auto-trigger conditions not met:', {
@@ -1595,5 +1586,6 @@ export class StarttestPage implements OnInit, OnDestroy {
     this.cloudflareDownloadStartedSub?.unsubscribe();
     this.cloudflareUploadStartedSub?.unsubscribe();
     this.stopCloudflareProgressSimulation();
+    this.pingSavedSub.unsubscribe();
   }
 }

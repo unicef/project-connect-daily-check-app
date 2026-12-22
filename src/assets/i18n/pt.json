@@ -59,6 +59,7 @@
   "home": {
     "andText": "e pelo M-Lab sob a",
     "checkboxText": "Ao me registrar e utilizar o GigaMeter, concordo com a coleta, o processamento e a publicação da minha medição e de outros dados de apoio por parte da Giga sob a",
+    "checkingRegistration": "Verificando se este computador já está registrado...",
     "learn-more": "SAIBA MAIS SOBRE O {{appName}}",
     "learnMore": "Saiba mais sobre o Giga Meter",
     "licenseLink": "Licença de Banco de Dados Aberta (ODbL)",
@@ -101,6 +102,34 @@
     "tip3": "Conectado apenas à internet da escola",
     "title1": "Você está prestes a registrar sua escola",
     "title2": "Para garantir um bom processo de registro, certifique-se de que os computadores estejam:"
+  },
+  "registrationError": {
+    "countryCheckFailed": "Não foi possível verificar se o {{appName}} está disponível neste país. Verifique sua conexão com a internet.",
+    "network": {
+      "message": "Não foi possível acessar o {{appName}}. Verifique se este computador está conectado à internet e tente novamente.",
+      "title": "Sem conexão com a internet"
+    },
+    "notRegister": {
+      "message": "O registro deste computador foi removido do {{appName}}. Registre sua escola novamente.",
+      "title": "Sua escola não está mais registrada"
+    },
+    "registerAgain": "Registrar novamente",
+    "registrationFailed": {
+      "message": "Algo deu errado ao registrar sua escola. Tente novamente.",
+      "title": "Não foi possível registrar este computador"
+    },
+    "server": {
+      "message": "O {{appName}} está com problemas no momento. Tente novamente em alguns minutos.",
+      "title": "Algo deu errado do nosso lado"
+    },
+    "timeout": {
+      "message": "O {{appName}} demorou muito para responder. Verifique sua conexão com a internet e tente novamente.",
+      "title": "A conexão está muito lenta"
+    },
+    "unknown": {
+      "message": "Tente novamente.",
+      "title": "Algo deu errado"
+    }
   },
   "resultSchool": "RESULTADOS PARA O ID DA ESCOLA",
   "saveEmail": {
@@ -167,6 +196,7 @@
     "congratulations": "Parabéns - você terminou!",
     "date": "Data",
     "discoveringServers": "Buscando servidores...",
+    "preparingTest": "Preparando teste...",
     "download": "DOWNLOAD",
     "downloadLowerCase": "Download",
     "home": "Início",
@@ -215,6 +245,15 @@
     "headline": "Título"
   },
   "releaseNotes": {
+    "2.0.4": {
+      "title": "Testes de velocidade mais confiáveis e suporte ao idioma tadjique",
+      "date": "Segunda-feira, 30 de novembro de 2026",
+      "items": [
+        "Obtenha testes de velocidade e verificações de Ping mais confiáveis.",
+        "Registre sua escola com mais facilidade.",
+        "Use o aplicativo em tadjique, com traduções em uzbeque aprimoradas."
+      ]
+    },
     "2.0.3": {
       "title": "Rastreamento de geolocalização junto com as medições",
       "date": "Sexta-feira, 24 de abril de 2026",
@@ -239,6 +278,7 @@
     "confirmText": "Por favor, introduza <strong class=\"school-id-highlight\">{{ schoolId }}</strong> para confirmar o ID da escola para o cancelamento do registo.",
     "placeholder": "Introduza o ID da escola",
     "errorMessage": "O ID da escola não corresponde. Por favor, tente novamente.",
+    "notLoggedOut": "A sessão não foi encerrada: para encerrar a sessão é necessária uma ligação à internet. Verifique a sua ligação e tente novamente.",
     "logoutButton": "Encerrar sessão",
     "cancelButton": "Cancelar"
   },

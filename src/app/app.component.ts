@@ -6,6 +6,7 @@ import { StorageService } from '../app/services/storage.service';
 import { SettingsService } from './services/settings.service';
 import { SharedService } from './services/shared-service.service';
 import { HistoryService } from './services/history.service';
+import { parseSchoolInfo } from './utils/school-info.utils';
 import { ScheduleService } from './services/schedule.service';
 import { environment } from '../environments/environment'; // './esrc/environments/environment';
 import { PingResult, PingService } from './services/ping.service';
@@ -16,7 +17,9 @@ import { WhatsNewModalComponent } from './components/whats-new-modal/whats-new-m
 import { LogoutModalComponent } from './components/logout-modal/logout-modal.component';
 import { HardwareIdService } from './services/hardware-id.service';
 import { SchoolService } from './services/school.service';
-import { MatomoService } from './services/matomo.service';
+import { PosthogService } from './services/posthog.service';
+import { AnalyticsHeartbeatService } from './analytics/analytics-heartbeat.service';
+import { AnalyticsEvent, markLoggedOut } from './analytics/analytics-events';
 
 // const shell = require('electron').shell;
 @Component({
@@ -34,6 +37,7 @@ export class AppComponent {
   isToastOpen = false;
   toastMessage = '';
   toastColor = 'success';
+  toastDuration = 3000;
   showCopySuccess = false;
   school: any;
   historyState: any;
@@ -72,12 +76,15 @@ export class AppComponent {
     private hardwareIdService: HardwareIdService,
     private router: Router,
     private schoolService: SchoolService,
-    private matomoService: MatomoService,
+    private posthogService: PosthogService,
+    private analyticsHeartbeat: AnalyticsHeartbeatService,
   ) {
     try {
-      this.matomoService.init();
+      this.posthogService.init();
+      this.posthogService.capture(AnalyticsEvent.AppStarted);
+      this.analyticsHeartbeat.start();
     } catch (error) {
-      console.warn('Matomo init failed:', error);
+      console.warn('PostHog init failed:', error);
     }
     this.filteredOptions = [];
     this.selectedLanguage =
@@ -86,6 +93,11 @@ export class AppComponent {
     this.languageSearch =
       this.languages.find((l) => l?.code === this.selectedLanguage)?.label ??
       '';
+    // Keep <html lang> in sync with the UI language so screen readers use the
+    // right voice and styles can target a language with :lang().
+    this.translate.onLangChange.subscribe(({ lang }) => {
+      document.documentElement.lang = lang;
+    });
     translate.setDefaultLang('en');
     const appLang = this.settingsService.get('applicationLanguage') ?? {
       code: 'en',
@@ -100,7 +112,7 @@ export class AppComponent {
     // Show the full device ID as requested
     this.device_id_short = this.device_id;
     if (this.storage.get('schoolId')) {
-      this.school = JSON.parse(this.storage.get('schoolInfo'));
+      this.school = parseSchoolInfo(this.storage.get('schoolInfo'));
     }
     this.sharedService.on(
       'settings:changed',
@@ -200,7 +212,7 @@ export class AppComponent {
 
   openSecond() {
     if (this.storage.get('schoolId')) {
-      this.school = JSON.parse(this.storage.get('schoolInfo'));
+      this.school = parseSchoolInfo(this.storage.get('schoolInfo'));
     }
     this.menu.enable(true, 'second');
     this.menu.open('second');
@@ -368,14 +380,19 @@ export class AppComponent {
     document.body.removeChild(textArea);
   }
 
-  private showToast(message: string, color: string = 'success') {
+  private showToast(
+    message: string,
+    color: string = 'success',
+    duration = 3000
+  ) {
     this.toastMessage = message;
     this.toastColor = color;
+    this.toastDuration = duration;
     this.isToastOpen = true;
-    // Auto-close toast after 3 seconds
+    // Auto-close toast after its duration
     setTimeout(() => {
       this.isToastOpen = false;
-    }, 3000);
+    }, duration);
   }
 
   setOpen(isOpen: boolean) {
@@ -504,6 +521,7 @@ export class AppComponent {
    * Open logout confirmation modal
    */
   async openLogoutModal(): Promise<void> {
+    this.posthogService.capture(AnalyticsEvent.LogoutStarted);
     const modal = await this.modalController.create({
       component: LogoutModalComponent,
       cssClass: 'logout-modal',
@@ -513,6 +531,8 @@ export class AppComponent {
     modal.onDidDismiss().then((result) => {
       if (result.data && result.data.action === 'logout') {
         this.handleLogout();
+      } else {
+        this.posthogService.capture(AnalyticsEvent.LogoutCancelled);
       }
     });
 
@@ -520,7 +540,8 @@ export class AppComponent {
   }
 
   /**
-   * Handle logout action - deactivate device, clear localStorage and redirect to home
+   * Handle logout action - deactivate device, then clear localStorage and
+   * redirect to home. Nothing local changes unless the backend confirmed.
    */
   private async handleLogout(): Promise<void> {
     try {
@@ -530,31 +551,83 @@ export class AppComponent {
       // Get hardware ID and giga ID before clearing storage
       const hardwareId = this.hardwareIdService.getHardwareId();
       const gigaId = this.storage.get('gigaId');
-      await this.localStorageService.deleteAllDatabases();
 
-      // Deactivate device on backend if we have the required IDs
+      // The backend first. A registration still active there is found by
+      // hardware ID at the next start and the app registers this PC again,
+      // undoing the logout; so until the backend confirms, nothing local is
+      // touched and the user can simply try again.
+      let deactivation: Record<string, any>;
       if (hardwareId && gigaId) {
         console.log('Deactivating device:', { hardwareId, gigaId });
         try {
-          await this.schoolService
+          const answer = await this.schoolService
             .deactivateDevice(hardwareId, gigaId)
             .toPromise();
           console.log('✅ Device marked as inactive on backend');
+          // false: the backend had no active registration for this PC at this
+          // school (a retry after a request that timed out but got through, or
+          // another Windows user logged it out). Nothing for the next start to
+          // find either, and refusing would leave no way to log out.
+          deactivation =
+            answer?.data?.deactivated === false
+              ? {
+                  backend_deactivated: false,
+                  deactivate_error_code: 'nothing_active',
+                }
+              : { backend_deactivated: true };
         } catch (deactivateError) {
           console.error(
             '⚠️ Error deactivating device on backend:',
             deactivateError
           );
-          // Continue with logout even if deactivation fails
+          this.posthogService.captureFailure(
+            AnalyticsEvent.LogoutFailed,
+            deactivateError,
+            { phase: 'deactivate' }
+          );
+          this.showToast(
+            this.translate.instant('logout.notLoggedOut'),
+            'danger',
+            8000
+          );
+          return;
         }
       } else {
+        // Nothing to ask the backend with, and refusing would leave no way to
+        // log out: log out here only.
         console.warn(
           '⚠️ Missing hardware ID or giga ID, skipping backend deactivation'
         );
+        deactivation = {
+          backend_deactivated: false,
+          deactivate_error_code: hardwareId ? 'no_giga_id' : 'no_hardware_id',
+        };
       }
+
+      // Logout goes on without it: it gives up after a few seconds, and it
+      // empties each database before trying to delete it.
+      let databasesDeleted = true;
+      try {
+        await this.localStorageService.deleteAllDatabases();
+      } catch (databaseError) {
+        console.error('⚠️ Could not delete the local databases:', databaseError);
+        databasesDeleted = false;
+      }
+
+      // Sent now: the page reloads in 500 ms and a batched event would be lost.
+      // Before reset(), so it belongs to this PC.
+      this.posthogService.captureNow(AnalyticsEvent.LogoutCompleted, {
+        ...deactivation,
+        databases_deleted: databasesDeleted,
+      });
+
+      // Forget this PC's analytics identity, so a new registration can set it
+      this.posthogService.reset();
 
       // Clear all localStorage data
       await this.storage.clear();
+      // After clear(): the next registration reports itself as a re-registration.
+      markLoggedOut();
 
       // Show success toast
       this.showToast('Logged out successfully', 'success');
@@ -568,6 +641,12 @@ export class AppComponent {
       }, 500);
     } catch (error) {
       console.error('Error during logout:', error);
+      this.posthogService.captureFailure(
+        AnalyticsEvent.LogoutFailed,
+        error,
+        {},
+        'unexpected'
+      );
       this.showToast('Error during logout. Please try again.', 'danger');
     }
   }
