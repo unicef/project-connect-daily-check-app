@@ -386,7 +386,16 @@ describe('MeasurementClientService without a server measurement', () => {
       service,
       { get: async () => true } as any,
       { broadcast: () => undefined } as any,
-      { getNetInfo: async () => ({ ip: '1.2.3.4' }) } as any
+      { getNetInfo: async () => ({ ip: '1.2.3.4' }) } as any,
+      {
+        runSequence: async (notes: string, options: any) => {
+          const outcome = await service.runToCompletion(
+            notes,
+            options.scheduleContext
+          );
+          return { overallStatus: outcome.status };
+        },
+      } as any
     );
     const now = Date.now();
     const semaphore = {

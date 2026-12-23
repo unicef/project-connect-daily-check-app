@@ -8,6 +8,7 @@ describe('ScheduleService', () => {
   let settingsService: any;
   let sharedService: any;
   let networkService: any;
+  let orchestrationService: any;
 
   const MINUTE = 60 * 1000;
 
@@ -57,12 +58,26 @@ describe('ScheduleService', () => {
       getNetInfo: jasmine.createSpy('getNetInfo').and.resolveTo({ ip: '1.2.3.4' }),
     };
 
+    // A sequence with M-Lab only: it runs the test and reports how it went.
+    orchestrationService = {
+      isRunning: false,
+      runSequence: jasmine
+        .createSpy('runSequence')
+        .and.callFake((notes: string, options: any) =>
+          measurementClientService.runTest(notes, options.scheduleContext).then(
+            () => ({ overallStatus: 'success' }),
+            () => ({ overallStatus: 'failure' })
+          )
+        ),
+    };
+
     service = new ScheduleService(
       storageService,
       measurementClientService,
       settingsService,
       sharedService,
-      networkService
+      networkService,
+      orchestrationService
     );
   });
 
@@ -93,6 +108,16 @@ describe('ScheduleService', () => {
       await service.decide(morningSemaphore());
 
       expect(measurementClientService.runTest).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for a sequence that is between its tests', async () => {
+      measurementClientService.isTestRunning = false;
+      orchestrationService.isRunning = true;
+
+      await service.decide(morningSemaphore());
+
+      expect(orchestrationService.runSequence).not.toHaveBeenCalled();
+      expect(store.scheduleSemaphore).toBeUndefined();
     });
 
     it('skips the startup test without counting it as run', async () => {
@@ -252,6 +277,7 @@ describe('ScheduleService', () => {
         settingsService,
         sharedService,
         networkService,
+        orchestrationService,
         posthog as any
       );
     });
@@ -431,6 +457,7 @@ describe('ScheduleService', () => {
           settingsService,
           sharedService,
           networkService,
+          orchestrationService,
           posthog as any
         );
         await checkEveryMinute(at(7, 21, 0), at(7, 21, 10));

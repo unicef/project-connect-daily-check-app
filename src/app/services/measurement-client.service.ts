@@ -7,6 +7,7 @@ import { SettingsService } from './settings.service';
 import { NetworkService } from './network.service';
 import { UploadService } from './upload.service';
 import { SharedService } from './shared-service.service';
+import { MeasurementRunOutcome } from './measurement.types';
 import { DeviceContextService } from './device-context.service';
 import { SentryService } from './sentry.service';
 import { PingService } from './ping.service';
@@ -201,6 +202,26 @@ export class MeasurementClientService {
     };
     running.promise.then(clear, clear);
     return running.promise;
+  }
+
+  /**
+   * runTest() for the measurement sequence: reports a failed test as an
+   * outcome instead of rejecting, so the next provider still runs.
+   */
+  async runToCompletion(
+    notes = 'manual',
+    scheduleContext: { slot: string | null; scheduledAt: number | null } = null
+  ): Promise<MeasurementRunOutcome> {
+    try {
+      await this.runTest(notes, scheduleContext);
+      return { provider: 'mlab', status: 'success' };
+    } catch (error) {
+      return {
+        provider: 'mlab',
+        status: 'failure',
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   /** Whether a test is running (one running longer than stuckTestMs isn't counted). */
@@ -828,6 +849,7 @@ export class MeasurementClientService {
 
     const dataUsage = this.calculateDataUsage(measurementRecord.results);
     measurementRecord.dataUsage = dataUsage;
+    measurementRecord.provider = 'mlab';
 
     if (this.settingsService.get('uploadEnabled')) {
       try {

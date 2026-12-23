@@ -45,6 +45,13 @@ export interface mlabInformation {
     metroRank?: number | null;
     locateVersion?: string | null;
 }
+export interface serverInformation {
+    city: string;
+    site: string;
+    country: string;
+    label: string;
+    metro: string;
+}
 
 export interface accessInformation {
     ip: string;

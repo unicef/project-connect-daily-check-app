@@ -4,6 +4,8 @@ import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http'
 import { of, throwError } from 'rxjs';
 import { GEOLOCATE_RETRY_DELAY_MS, GEOLOCATE_TIMEOUT_MS } from './location.service';
 import { UploadService, UPLOAD_TIMEOUT_MS } from './upload.service';
+import { environment } from 'src/environments/environment';
+import { MeasurementRecord } from './measurement.types';
 
 describe('UploadService', () => {
   let service: UploadService;
@@ -416,5 +418,60 @@ describe('UploadService', () => {
       expect(service['locationService'].getSavedGeolocation()).toEqual(SAVED_GEO as any);
       expect(service['locationService'].getSavedConnectedBssid()).toBe(SCHOOL_AP);
     }));
+  });
+
+  it('posts Cloudflare measurements to the v1 protocol route', () => {
+    const record: MeasurementRecord = {
+      timestamp: 1778590959511,
+      results: {
+        summary: {
+          download: 1000,
+          upload: 200,
+          latency: 50,
+        },
+      },
+      uploaded: false,
+      accessInformation: {
+        ip: '79.116.96.172',
+        country: 'ES',
+      },
+      uuid: '98914924-be94-4801-b04c-1bf9a40f4963',
+      version: '2.0.3',
+      Notes: 'manual',
+      dataUsage: {
+        download: 69000000,
+        upload: 6800000,
+        total: 75800000,
+      },
+      provider: 'cloudflare',
+    };
+
+    const stored: Record<string, string> = {
+      schoolUserId: 'browser-1',
+      schoolId: 'school-1',
+      gigaId: 'giga-1',
+      deviceType: 'Win32',
+    };
+    service['settingService'].currentSettings = { uploadEnabled: true } as any;
+    spyOn(service['settingService'], 'get').and.returnValue('secret-key');
+    spyOn(service['storage'], 'get').and.callFake(
+      (key: string) => stored[key] ?? ''
+    );
+    spyOn(service['hardwareIdService'], 'getHardwareId').and.returnValue('hardware-1');
+
+    service.uploadCloudflareMeasurement(record).subscribe();
+
+    const request = httpMock.expectOne(
+      `${environment.restAPI}measurements/cloudflare?key=secret-key`,
+    );
+
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body.uuid).toBe(record.uuid);
+    expect(request.request.body.provider).toBe('cloudflare');
+    expect(request.request.body.schoolID).toBe('school-1');
+    expect(request.request.body.gigaIDSchool).toBe('giga-1');
+    expect(request.request.body.deviceType).toBe('Win32');
+
+    request.flush({ success: true });
   });
 });

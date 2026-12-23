@@ -180,6 +180,8 @@ export class ConfirmschoolPage implements OnInit{
       //this.storage.set('country_code', c.country);
       this.storage.set('country_code', this.selectedCountry);
       this.storage.set('schoolInfo', JSON.stringify(this.school));
+      // The school decides which speed tests run.
+      void this.settings.invalidateProtocolConfigCache();
 
       // Set first-time visit flags for new registration flow
       this.storage.setFirstTimeVisit(true);

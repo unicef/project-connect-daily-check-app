@@ -1,7 +1,11 @@
 <div role="button" class="circular-progress-container" (click)="handleClick()">
   <div
     class="ping-animation"
-    *ngIf="(progressValue === 0 || secondLabel === 'TEST AGAIN') && !error"
+    *ngIf="
+      (progressValue === 0 || secondLabel === 'TEST AGAIN') &&
+      !error &&
+      !isSpinnerVisible
+    "
   ></div>
   <svg class="circular-progress-svg" viewBox="0 0 100 100">
     <circle
@@ -18,6 +22,15 @@
       }"
     ></circle>
 
+    <!-- ⭐ SPINNER ANIMADO COMO FONDO (SE VE EN LA PARTE NO COMPLETADA) -->
+    <foreignObject x="4" y="4" width="92" height="92">
+      <div
+        class="spinner-background"
+        [class.visible]="isSpinnerVisible && !error">
+      </div>
+    </foreignObject>
+
+    <!-- Green bar drawn over the spinner (real progress) -->
     <circle
       class="circle-progress"
       stroke-width="4"

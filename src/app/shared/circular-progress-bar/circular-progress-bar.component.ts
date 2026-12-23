@@ -1,4 +1,5 @@
-import { Component, Input, Output, EventEmitter } from '@angular/core';
+import { Component, Input, Output, EventEmitter, NgZone } from '@angular/core';
+import { ChangeDetectorRef } from '@angular/core';
 import { TranslateService } from '@ngx-translate/core';
 
 @Component({
@@ -8,8 +9,18 @@ import { TranslateService } from '@ngx-translate/core';
 })
 export class CircularProgressBarComponent {
   @Input() firstLabel!: string;
-  @Input() secondLabel: string | null = null;
   @Input() statusMessage: string | null = null; // New input for status messages
+
+  private _secondLabel: string | null = null;
+
+  @Input()
+  set secondLabel(value: string | null) {
+    this._secondLabel = value;
+    this._onSecondLabelChange(value);
+  }
+  get secondLabel(): string | null {
+    return this._secondLabel;
+  }
   @Input() icon: string | null = null;
   @Input() progressValue!: number;
   @Input() currentRateUpload!: number;
@@ -20,7 +31,39 @@ export class CircularProgressBarComponent {
   @Output() startTest = new EventEmitter<void>();
   @Output() showError = new EventEmitter<boolean>();
 
-  constructor(private translate: TranslateService) {}
+  isSpinnerVisible = false;
+  private hideTimeout: any = null;
+
+  constructor(
+    private ngZone: NgZone,
+    private cd: ChangeDetectorRef,
+    private translate: TranslateService
+  ) {}
+
+  private _onSecondLabelChange(label: string | null) {
+    if (label === 'DOWNLOAD' || label === 'UPLOAD') {
+      if (this.hideTimeout) {
+        clearTimeout(this.hideTimeout);
+        this.hideTimeout = null;
+      }
+      this.ngZone.run(() => {
+        this.isSpinnerVisible = true;
+        this.cd.markForCheck(); // make Angular update the template
+      });
+      return;
+    }
+
+    if (label === 'TEST AGAIN' || label === null) {
+      if (this.hideTimeout) clearTimeout(this.hideTimeout);
+      this.hideTimeout = setTimeout(() => {
+        this.ngZone.run(() => {
+          this.isSpinnerVisible = false;
+          this.hideTimeout = null;
+          this.cd.markForCheck();
+        });
+      }, 200);
+    }
+  }
 
   handleClick() {
     if (
@@ -49,7 +92,7 @@ export class CircularProgressBarComponent {
   }
 
   getTextClass(): string {
-    if (this.secondLabel) return 'fill-color-tertiary';
+    if (this._secondLabel) return 'fill-color-tertiary';
     if (this.error) return 'fill-color-text-error';
     return 'fill-white';
   }

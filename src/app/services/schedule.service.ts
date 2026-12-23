@@ -2,10 +2,11 @@
 /* eslint-disable @typescript-eslint/member-ordering */
 import { Injectable } from '@angular/core';
 import { StorageService } from '../services/storage.service';
-import { MeasurementClientService } from '../services/measurement-client.service';
 import { SettingsService } from '../services/settings.service';
 import { SharedService } from '../services/shared-service.service';
 import { NetworkService } from './network.service';
+import { MeasurementClientService } from './measurement-client.service';
+import { MeasurementOrchestrationService } from './measurement-orchestration.service';
 import { PosthogService } from './posthog.service';
 import { AnalyticsEvent } from '../analytics/analytics-events';
 
@@ -48,6 +49,7 @@ export class ScheduleService {
     private settingsService: SettingsService,
     private sharedService: SharedService,
     private networkService: NetworkService,
+    private measurementOrchestrationService: MeasurementOrchestrationService,
     // Optional so the specs that build this service by hand keep working.
     private posthog?: PosthogService
   ) {
@@ -207,7 +209,7 @@ export class ScheduleService {
       // so a test that takes longer would otherwise get another started on
       // top of it. If the running test is a manual one, the slot's own test
       // runs at the first check after it ends.
-      if (this.measurementClientService.isTestRunning) {
+      if (this.isTestRunning) {
         console.log('A test is already running; checking again next minute.');
         return;
       }
@@ -237,7 +239,7 @@ export class ScheduleService {
 
       try {
         console.log('Running test...');
-        await this.measurementClientService.runTest(
+        await this.startMeasurementNow(
           scheduleSemaphore.intervalType,
           {
             slot: this.normalizeSlot(scheduleSemaphore.slot),
@@ -450,7 +452,7 @@ export class ScheduleService {
   private async runStartupTest() {
     console.log('Running startup test');
     // Not counted as run, so it is scheduled again (scheduleStartupTestIfNeeded).
-    if (this.measurementClientService.isTestRunning) {
+    if (this.isTestRunning) {
       console.log('A test is already running; startup test skipped for now.');
       return;
     }
@@ -472,7 +474,7 @@ export class ScheduleService {
         await this.storageService.get(this.STARTUP_TEST_SCHEDULED_KEY),
         10
       );
-      await this.measurementClientService.runTest('startup', {
+      await this.startMeasurementNow('startup', {
         slot: 'startup',
         scheduledAt: isNaN(scheduledFor) ? null : scheduledFor,
       });
@@ -485,6 +487,28 @@ export class ScheduleService {
       // another one every few minutes at any hour. lastMeasurement stays as
       // it was, so the current window's scheduled test runs, with its retries.
       this.storageService.set(this.STARTUP_TEST_KEY, Date.now().toString());
+    }
+  }
+
+  /** A sequence also counts while it waits between tests or runs Cloudflare. */
+  private get isTestRunning(): boolean {
+    return (
+      this.measurementClientService.isTestRunning ||
+      this.measurementOrchestrationService.isRunning
+    );
+  }
+
+  /** Runs the configured speed tests; rejects when none of them succeeded. */
+  async startMeasurementNow(
+    notes: string,
+    scheduleContext: { slot: string | null; scheduledAt: number | null } = null
+  ) {
+    const summary = await this.measurementOrchestrationService.runSequence(
+      notes,
+      { scheduleContext }
+    );
+    if (summary.overallStatus === 'failure') {
+      throw new Error('Measurement sequence failed');
     }
   }
 }
