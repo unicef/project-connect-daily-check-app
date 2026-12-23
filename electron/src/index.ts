@@ -39,6 +39,7 @@ import {
   recordLaunch,
   sanitizeForTelemetry,
 } from './analytics-main';
+import { canInstallUpdate } from './update-policy';
 
 // Set userData path to use name instead of productName - must be set before app is ready
 const userDataPath = path.join(app.getPath('appData'), 'unicef-pdca');
@@ -367,7 +368,24 @@ if (!gotTheLock) {
     updatePhase = 'check';
   });
 
+  // The version already reported as skipped: the check runs every hour.
+  let skippedVersion: string | null = null;
+
   autoUpdater.on('update-available', (info: any) => {
+    // electron-updater reads autoDownload right after this event, so this
+    // decides whether the version just found is downloaded.
+    autoUpdater.autoDownload = canInstallUpdate(info?.version);
+    if (!autoUpdater.autoDownload) {
+      if (skippedVersion !== info?.version) {
+        skippedVersion = info?.version;
+        sendTelemetry('update_skipped', {
+          from_version: app.getVersion(),
+          to_version: skippedVersion,
+          reason: 'windows_32_bit',
+        });
+      }
+      return;
+    }
     updatePhase = 'download';
     updateToVersion = info?.version ?? null;
     sendTelemetry('update_available', {

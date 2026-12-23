@@ -143,6 +143,7 @@ and dev builds have the updater off; testing this flow needs a build with
 | Event | Sent when | Key properties |
 |---|---|---|
 | `update_available` | electron-updater found a release | `from_version`, `to_version` |
+| `update_skipped` | A release this PC cannot install was found, and not downloaded (once per version and app run) | `from_version`, `to_version`, `reason` (`windows_32_bit`: version 3 and later are 64-bit only) |
 | `update_downloaded` | Download finished, prompt shown | `from_version`, `to_version` |
 | `update_prompt_answered` | Restart / Later | `action` |
 | `update_failed` | Any updater error | `phase` (`check` / `download` / `install`), `error_code` (`network` / `signature` / `disk_full` / `permission` / `feed_not_found` / `unknown`) |
