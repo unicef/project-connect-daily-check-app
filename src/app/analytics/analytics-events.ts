@@ -78,6 +78,7 @@ export const MainProcessEvent = {
   AppUpdated: 'app_updated',
   AppQuit: 'app_quit',
   UpdateAvailable: 'update_available',
+  UpdateSkipped: 'update_skipped',
   UpdateDownloaded: 'update_downloaded',
   UpdatePromptAnswered: 'update_prompt_answered',
   UpdateFailed: 'update_failed',
